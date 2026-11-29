@@ -71,7 +71,7 @@
     "@arethetypeswrong/cli": "^0.18.5",
     "@babel/core": "^8.1.4",
     "@changesets/cli": "^3.0.3",
-    "@rolldown/plugin-babel": "^0.3.1",
+    "@rolldown/plugin-babel": "^0.3.2",
     "@shikijs/langs": "^4.6.0",
     "@shikijs/themes": "^4.6.0",
     "@size-limit/file": "^14.3.0",
