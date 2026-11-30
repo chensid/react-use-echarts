@@ -1,0 +1,17 @@
+{
+  "name": "react-use-echarts-compat-react-19.2",
+  "private": true,
+  "description": "A consumer project pinned to the minimum supported React, loading the packed library.",
+  "type": "module",
+  "dependencies": {
+    "echarts": "6.1.0",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "react-use-echarts": "file:../.."
+  },
+  "devDependencies": {
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.7"
+  },
+  "packageManager": "pnpm@12.23.0"
+}

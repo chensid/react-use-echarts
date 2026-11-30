@@ -18,7 +18,7 @@ import {
 } from "../../utils/instance-cache";
 import { clearGroups, getGroupInstances } from "../../utils/connect";
 import type { EChartsOption } from "echarts";
-import type { BuiltinTheme } from "../../types";
+import type { UseEchartsOptions, UseEchartsReturn } from "../../types";
 import { __resetThemeStateForTesting__ } from "../../themes";
 import { registerBuiltinThemes } from "../../themes/registry";
 import { __resetVisibilityCoordinatorForTesting__ } from "../../utils/visibility-coordinator";
@@ -30,12 +30,7 @@ import {
   withNodeEnv,
 } from "../helpers";
 
-vi.mock("echarts/core", () => ({
-  init: vi.fn(),
-  connect: vi.fn(),
-  disconnect: vi.fn(),
-  registerTheme: vi.fn(),
-}));
+vi.mock("echarts/core", async () => (await import("../helpers")).echartsCoreMock());
 
 interface WrappedChartProps {
   option: EChartsOption;
@@ -369,7 +364,7 @@ describe("useEcharts", () => {
       expect(echarts.init).toHaveBeenCalledWith(element, "dark", expect.any(Object));
     });
 
-    it("should pass light through to ECharts, which falls back to its default theme", () => {
+    it("should resolve light to ECharts' default theme", () => {
       const element = document.createElement("div");
       const mockInstance = createMockInstance(element);
       (echarts.init as ReturnType<typeof vi.fn>).mockReturnValue(mockInstance);
@@ -379,7 +374,7 @@ describe("useEcharts", () => {
         result.current.ref(element);
       });
 
-      expect(echarts.init).toHaveBeenCalledWith(element, "light", expect.any(Object));
+      expect(echarts.init).toHaveBeenCalledWith(element, null, expect.any(Object));
     });
     it("should not warn in development for light/dark, which need no registration", () => {
       const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -478,9 +473,10 @@ describe("useEcharts", () => {
       expect(echarts.registerTheme).not.toHaveBeenCalled();
     });
 
-    it("should not recreate the instance for a content-equal inline theme object", () => {
+    it("should not switch the theme for a content-equal inline theme object", () => {
       const element = document.createElement("div");
-      (echarts.init as ReturnType<typeof vi.fn>).mockReturnValue(createMockInstance(element));
+      const mockInstance = createMockInstance(element);
+      (echarts.init as ReturnType<typeof vi.fn>).mockReturnValue(mockInstance);
 
       const { result, rerender } = renderHook(
         ({ color }: { color: string }) =>
@@ -492,15 +488,12 @@ describe("useEcharts", () => {
       });
 
       rerender({ color: "#111" });
-      expect(echarts.init).toHaveBeenCalledTimes(1);
+      expect(mockInstance.setTheme).not.toHaveBeenCalled();
 
       rerender({ color: "#222" });
-      expect(echarts.init).toHaveBeenCalledTimes(2);
-      expect(echarts.init).toHaveBeenLastCalledWith(
-        element,
-        { color: ["#222"] },
-        expect.any(Object),
-      );
+      expect(echarts.init).toHaveBeenCalledTimes(1);
+      expect(mockInstance.setTheme).toHaveBeenCalledTimes(1);
+      expect(mockInstance.setTheme).toHaveBeenCalledWith({ color: ["#222"] });
     });
     it("should treat runtime theme=null as default theme without throwing", () => {
       // Public TS type forbids null, but JS callers (or escape hatches) can still
@@ -581,12 +574,12 @@ describe("useEcharts", () => {
       const mockInstance = createMockInstance(element);
       (echarts.init as ReturnType<typeof vi.fn>).mockReturnValue(mockInstance);
 
-      const { rerender, result } = renderHook<
-        ReturnType<typeof useEcharts>,
-        { showLoading: boolean }
-      >(({ showLoading }) => useEcharts({ option: baseOption, showLoading }), {
-        initialProps: { showLoading: true },
-      });
+      const { rerender, result } = renderHook<UseEchartsReturn, { showLoading: boolean }>(
+        ({ showLoading }) => useEcharts({ option: baseOption, showLoading }),
+        {
+          initialProps: { showLoading: true },
+        },
+      );
       act(() => {
         result.current.ref(element);
       });
@@ -620,7 +613,7 @@ describe("useEcharts", () => {
       expect(mockInstance.showLoading).toHaveBeenCalledTimes(1);
     });
 
-    it("should keep loading state after theme change", async () => {
+    it("should keep loading state after the instance is recreated", async () => {
       const element = document.createElement("div");
       const mockInstance1 = createMockInstance(element);
       const mockInstance2 = createMockInstance(element);
@@ -628,31 +621,28 @@ describe("useEcharts", () => {
         .mockReturnValueOnce(mockInstance1)
         .mockReturnValueOnce(mockInstance2);
 
-      const { rerender, result } = renderHook<
-        ReturnType<typeof useEcharts>,
-        { theme: BuiltinTheme }
-      >(
-        ({ theme }) =>
+      const { rerender, result } = renderHook<UseEchartsReturn, { renderer: "canvas" | "svg" }>(
+        ({ renderer }) =>
           useEcharts({
             option: baseOption,
-            theme,
+            renderer,
             showLoading: true,
             loadingOption: { text: "Loading..." },
           }),
-        { initialProps: { theme: "light" } },
+        { initialProps: { renderer: "canvas" } },
       );
       act(() => {
         result.current.ref(element);
       });
 
-      rerender({ theme: "dark" });
+      rerender({ renderer: "svg" });
 
       await waitFor(() => {
         expect(mockInstance2.showLoading).toHaveBeenCalledWith({ text: "Loading..." });
       });
     });
 
-    it("should keep loading state after theme change without loadingOption", async () => {
+    it("should keep loading state after the instance is recreated without loadingOption", async () => {
       const element = document.createElement("div");
       const mockInstance1 = createMockInstance(element);
       const mockInstance2 = createMockInstance(element);
@@ -660,23 +650,20 @@ describe("useEcharts", () => {
         .mockReturnValueOnce(mockInstance1)
         .mockReturnValueOnce(mockInstance2);
 
-      const { rerender, result } = renderHook<
-        ReturnType<typeof useEcharts>,
-        { theme: BuiltinTheme }
-      >(
-        ({ theme }) =>
+      const { rerender, result } = renderHook<UseEchartsReturn, { renderer: "canvas" | "svg" }>(
+        ({ renderer }) =>
           useEcharts({
             option: baseOption,
-            theme,
+            renderer,
             showLoading: true,
           }),
-        { initialProps: { theme: "light" } },
+        { initialProps: { renderer: "canvas" } },
       );
       act(() => {
         result.current.ref(element);
       });
 
-      rerender({ theme: "dark" });
+      rerender({ renderer: "svg" });
 
       await waitFor(() => {
         expect(mockInstance2.showLoading).toHaveBeenCalled();
@@ -718,12 +705,12 @@ describe("useEcharts", () => {
       (echarts.init as ReturnType<typeof vi.fn>).mockReturnValue(mockInstance);
 
       const onError = vi.fn();
-      const { rerender, result } = renderHook<
-        ReturnType<typeof useEcharts>,
-        { showLoading: boolean }
-      >(({ showLoading }) => useEcharts({ option: baseOption, showLoading, onError }), {
-        initialProps: { showLoading: false },
-      });
+      const { rerender, result } = renderHook<UseEchartsReturn, { showLoading: boolean }>(
+        ({ showLoading }) => useEcharts({ option: baseOption, showLoading, onError }),
+        {
+          initialProps: { showLoading: false },
+        },
+      );
       act(() => {
         result.current.ref(element);
       });
@@ -1189,17 +1176,14 @@ describe("useEcharts", () => {
         .mockReturnValueOnce(mockInstance1)
         .mockReturnValueOnce(mockInstance2);
 
-      const { rerender, result } = renderHook<
-        ReturnType<typeof useEcharts>,
-        { theme: BuiltinTheme }
-      >(
-        ({ theme }) =>
+      const { rerender, result } = renderHook<UseEchartsReturn, { renderer: "canvas" | "svg" }>(
+        ({ renderer }) =>
           useEcharts({
             option: baseOption,
             group: "myGroup",
-            theme,
+            renderer,
           }),
-        { initialProps: { theme: "light" } },
+        { initialProps: { renderer: "canvas" } },
       );
       act(() => {
         result.current.ref(element);
@@ -1209,7 +1193,7 @@ describe("useEcharts", () => {
         expect(getGroupInstances("myGroup")).toContain(mockInstance1);
       });
 
-      rerender({ theme: "dark" });
+      rerender({ renderer: "svg" });
 
       await waitFor(() => {
         const groupInstances = getGroupInstances("myGroup");
@@ -1598,7 +1582,7 @@ describe("useEcharts", () => {
       });
     });
 
-    it("should dedup against an imperative setOption when no setOptionOpts is set", () => {
+    it("should rebuild from the prop even when it moves to an imperatively set option", () => {
       const element = document.createElement("div");
       const mockInstance = createMockInstance(element);
       (echarts.init as ReturnType<typeof vi.fn>).mockReturnValue(mockInstance);
@@ -1615,9 +1599,13 @@ describe("useEcharts", () => {
       });
       expect(mockInstance.setOption).toHaveBeenCalledTimes(2);
 
-      // The prop moves to what the instance already shows: nothing to re-apply.
+      // The imperative call merged into the declared option, so the chart shows
+      // a mix of both; the prop has to replace it to show exactly this option.
       rerender({ option: imperativeOption });
-      expect(mockInstance.setOption).toHaveBeenCalledTimes(2);
+      expect(mockInstance.setOption).toHaveBeenCalledTimes(3);
+      expect(mockInstance.setOption).toHaveBeenLastCalledWith(imperativeOption, {
+        notMerge: true,
+      });
     });
   });
 
@@ -2071,224 +2059,6 @@ describe("useEcharts", () => {
     });
   });
 
-  describe("imperative getters, export and coordinate conversion", () => {
-    function setupReady() {
-      const element = document.createElement("div");
-      const mockInstance = createMockInstance(element);
-      (echarts.init as ReturnType<typeof vi.fn>).mockReturnValue(mockInstance);
-      return { element, mockInstance };
-    }
-
-    describe("getOption", () => {
-      it("forwards return from instance.getOption()", () => {
-        const { element, mockInstance } = setupReady();
-        const fakeOption = { title: { text: "x" } };
-        mockInstance.getOption.mockReturnValue(fakeOption);
-
-        const { result } = renderHook(() => useEcharts({ option: baseOption }));
-        act(() => {
-          result.current.ref(element);
-        });
-        expect(result.current.getOption()).toBe(fakeOption);
-        expect(mockInstance.getOption).toHaveBeenCalled();
-      });
-
-      it("returns undefined when instance is not initialized", () => {
-        const { result } = renderHook(() => useEcharts({ option: baseOption }));
-        expect(result.current.getOption()).toBeUndefined();
-      });
-
-      it("routes errors through onError and returns undefined", () => {
-        const { element, mockInstance } = setupReady();
-        const err = new Error("getOption boom");
-        mockInstance.getOption.mockImplementation(() => {
-          throw err;
-        });
-        const onError = vi.fn();
-        const { result } = renderHook(() => useEcharts({ option: baseOption, onError }));
-        act(() => {
-          result.current.ref(element);
-        });
-
-        expect(result.current.getOption()).toBeUndefined();
-        expect(onError).toHaveBeenCalledWith(err);
-      });
-
-      it("rethrows when no onError is provided", () => {
-        const { element, mockInstance } = setupReady();
-        mockInstance.getOption.mockImplementation(() => {
-          throw new Error("getOption boom");
-        });
-        const { result } = renderHook(() => useEcharts({ option: baseOption }));
-        act(() => {
-          result.current.ref(element);
-        });
-        expect(() => result.current.getOption()).toThrow("getOption boom");
-      });
-    });
-
-    describe("getWidth / getHeight", () => {
-      it("forward returns from instance", () => {
-        const { element, mockInstance } = setupReady();
-        mockInstance.getWidth.mockReturnValue(640);
-        mockInstance.getHeight.mockReturnValue(480);
-        const { result } = renderHook(() => useEcharts({ option: baseOption }));
-        act(() => {
-          result.current.ref(element);
-        });
-        expect(result.current.getWidth()).toBe(640);
-        expect(result.current.getHeight()).toBe(480);
-      });
-
-      it("return undefined when instance is not initialized", () => {
-        const { result } = renderHook(() => useEcharts({ option: baseOption }));
-        expect(result.current.getWidth()).toBeUndefined();
-        expect(result.current.getHeight()).toBeUndefined();
-      });
-    });
-
-    describe("getDom", () => {
-      it("forwards instance.getDom()", () => {
-        const { element } = setupReady();
-        const { result } = renderHook(() => useEcharts({ option: baseOption }));
-        act(() => {
-          result.current.ref(element);
-        });
-        expect(result.current.getDom()).toBe(element);
-      });
-
-      it("returns undefined when instance is not initialized", () => {
-        const { result } = renderHook(() => useEcharts({ option: baseOption }));
-        expect(result.current.getDom()).toBeUndefined();
-      });
-    });
-
-    describe("isDisposed", () => {
-      it("forwards instance.isDisposed()", () => {
-        const { element, mockInstance } = setupReady();
-        mockInstance.isDisposed.mockReturnValue(false);
-        const { result } = renderHook(() => useEcharts({ option: baseOption }));
-        act(() => {
-          result.current.ref(element);
-        });
-        expect(result.current.isDisposed()).toBe(false);
-      });
-
-      it("returns true when instance is not initialized (semantically disposed)", () => {
-        const { result } = renderHook(() => useEcharts({ option: baseOption }));
-        expect(result.current.isDisposed()).toBe(true);
-      });
-
-      it("falls back to true on error and routes through onError", () => {
-        const { element, mockInstance } = setupReady();
-        mockInstance.isDisposed.mockImplementation(() => {
-          throw new Error("isDisposed boom");
-        });
-        const onError = vi.fn();
-        const { result } = renderHook(() => useEcharts({ option: baseOption, onError }));
-        act(() => {
-          result.current.ref(element);
-        });
-        expect(result.current.isDisposed()).toBe(true);
-        expect(onError).toHaveBeenCalled();
-      });
-    });
-
-    describe("getDataURL / getConnectedDataURL / getSvgDataURL / renderToSVGString", () => {
-      it("forward opts and return strings from instance", () => {
-        const { element, mockInstance } = setupReady();
-        const { result } = renderHook(() => useEcharts({ option: baseOption }));
-        act(() => {
-          result.current.ref(element);
-        });
-
-        expect(result.current.getDataURL({ type: "png", pixelRatio: 2 })).toBe(
-          "data:image/png;base64,mock",
-        );
-        expect(mockInstance.getDataURL).toHaveBeenCalledWith({ type: "png", pixelRatio: 2 });
-
-        expect(result.current.getConnectedDataURL()).toBe("data:image/png;base64,connected-mock");
-        // ECharts 6.1.0 dereferences opts unconditionally, so the hook defaults it.
-        expect(mockInstance.getConnectedDataURL).toHaveBeenCalledWith({});
-        const exportOpts = { type: "png" as const, pixelRatio: 2 };
-        result.current.getConnectedDataURL(exportOpts);
-        expect(mockInstance.getConnectedDataURL).toHaveBeenLastCalledWith(exportOpts);
-
-        expect(result.current.getSvgDataURL()).toBe("data:image/svg+xml;base64,svg-mock");
-        expect(result.current.renderToSVGString({ useViewBox: true })).toBe("<svg></svg>");
-      });
-
-      it("return undefined when instance is not initialized", () => {
-        const { result } = renderHook(() => useEcharts({ option: baseOption }));
-        expect(result.current.getDataURL()).toBeUndefined();
-        expect(result.current.getConnectedDataURL()).toBeUndefined();
-        expect(result.current.getSvgDataURL()).toBeUndefined();
-        expect(result.current.renderToSVGString()).toBeUndefined();
-      });
-    });
-
-    describe("convertToPixel / convertToLayout / convertFromPixel / containPixel", () => {
-      it("forward finder + value to instance", () => {
-        const { element, mockInstance } = setupReady();
-        mockInstance.convertToPixel.mockReturnValue([100, 200]);
-        mockInstance.convertFromPixel.mockReturnValue([1, 2]);
-        mockInstance.containPixel.mockReturnValue(true);
-
-        const { result } = renderHook(() => useEcharts({ option: baseOption }));
-        act(() => {
-          result.current.ref(element);
-        });
-
-        const finder = { seriesIndex: 0 };
-        expect(result.current.convertToPixel(finder, [10, 20])).toEqual([100, 200]);
-        expect(mockInstance.convertToPixel).toHaveBeenCalledWith(finder, [10, 20], undefined);
-        expect(result.current.convertToPixel("series", 10)).toEqual([100, 200]);
-        expect(mockInstance.convertToPixel).toHaveBeenCalledWith("series", 10, undefined);
-
-        expect(result.current.convertFromPixel(finder, [100, 200])).toEqual([1, 2]);
-        expect(result.current.containPixel(finder, [50, 60])).toBe(true);
-      });
-
-      it("forward the coordinate-system opt and support convertToLayout", () => {
-        const { element, mockInstance } = setupReady();
-        const layout = { rect: { x: 1, y: 2, width: 3, height: 4 } };
-        mockInstance.convertToLayout.mockReturnValue(layout);
-
-        const { result } = renderHook(() => useEcharts({ option: baseOption }));
-        act(() => {
-          result.current.ref(element);
-        });
-
-        const matrix = { matrixIndex: 0 };
-        const opt = { clamp: 1 };
-        result.current.convertToPixel(matrix, ["AA", "NN"], opt);
-        expect(mockInstance.convertToPixel).toHaveBeenCalledWith(matrix, ["AA", "NN"], opt);
-        // Called as a method, so ECharts' `this` is the instance.
-        expect(mockInstance.convertToPixel.mock.contexts[0]).toBe(mockInstance);
-
-        result.current.convertFromPixel(matrix, [10, 20], opt);
-        expect(mockInstance.convertFromPixel).toHaveBeenCalledWith(matrix, [10, 20], opt);
-        expect(mockInstance.convertFromPixel.mock.contexts[0]).toBe(mockInstance);
-
-        expect(result.current.convertToLayout(matrix, [["AA", "CC"], "MM"], opt)).toBe(layout);
-        expect(mockInstance.convertToLayout).toHaveBeenCalledWith(
-          matrix,
-          [["AA", "CC"], "MM"],
-          opt,
-        );
-        expect(result.current.convertToLayout({ calendarIndex: 0 }, "2021-01-01")).toBe(layout);
-      });
-
-      it("return undefined / false when instance is not initialized", () => {
-        const { result } = renderHook(() => useEcharts({ option: baseOption }));
-        expect(result.current.convertToPixel("series", 10)).toBeUndefined();
-        expect(result.current.convertToLayout({ matrixIndex: 0 }, [0, 0])).toBeUndefined();
-        expect(result.current.convertFromPixel("series", 10)).toBeUndefined();
-        expect(result.current.containPixel("series", [10, 20])).toBe(false);
-      });
-    });
-  });
-
   describe("cleanup", () => {
     it("should dispose instance on unmount", () => {
       const element = document.createElement("div");
@@ -2474,7 +2244,7 @@ describe("useEcharts", () => {
   });
 
   describe("lastAppliedRef reset on re-init", () => {
-    it("should reapply same option object after theme-triggered re-init", async () => {
+    it("should reapply same option object after a renderer-triggered re-init", async () => {
       const element = document.createElement("div");
       const mockInstance1 = createMockInstance(element);
       const mockInstance2 = createMockInstance(element);
@@ -2487,8 +2257,9 @@ describe("useEcharts", () => {
       };
 
       const { rerender, result } = renderHook(
-        ({ theme }: { theme: BuiltinTheme }) => useEcharts({ option: stableOption, theme }),
-        { initialProps: { theme: "light" as BuiltinTheme } },
+        ({ renderer }: { renderer: "canvas" | "svg" }) =>
+          useEcharts({ option: stableOption, renderer }),
+        { initialProps: { renderer: "canvas" as "canvas" | "svg" } },
       );
       act(() => {
         result.current.ref(element);
@@ -2496,8 +2267,9 @@ describe("useEcharts", () => {
 
       expect(mockInstance1.setOption).toHaveBeenCalledWith(stableOption, undefined);
 
-      // Theme change triggers dispose + re-init
-      rerender({ theme: "dark" as BuiltinTheme });
+      // Renderer change triggers dispose + re-init
+      rerender({ renderer: "svg" });
+      expect(mockInstance1.dispose).toHaveBeenCalledTimes(1);
 
       // New instance must also get setOption even though option reference is same
       await waitFor(() => {
@@ -3083,16 +2855,15 @@ describe("useEcharts", () => {
       expect(echarts.init).toHaveBeenCalledWith(element, circularTheme, expect.any(Object));
       expect(echarts.registerTheme).not.toHaveBeenCalled();
     });
-    it("should recreate the instance when switching between distinct circular themes", () => {
+    it("should switch the theme when moving between distinct circular themes", () => {
       const theme1: Record<string, unknown> = { color: ["#111"] };
       theme1.self = theme1;
       const theme2: Record<string, unknown> = { color: ["#222"] };
       theme2.self = theme2;
 
       const element = document.createElement("div");
-      (echarts.init as ReturnType<typeof vi.fn>)
-        .mockReturnValueOnce(createMockInstance(element))
-        .mockReturnValueOnce(createMockInstance(element));
+      const mockInstance = createMockInstance(element);
+      (echarts.init as ReturnType<typeof vi.fn>).mockReturnValue(mockInstance);
 
       const { result, rerender } = renderHook(
         ({ theme }: { theme: object }) => useEcharts({ option: baseOption, theme }),
@@ -3104,8 +2875,8 @@ describe("useEcharts", () => {
 
       rerender({ theme: theme2 });
 
-      expect(echarts.init).toHaveBeenCalledTimes(2);
-      expect(echarts.init).toHaveBeenLastCalledWith(element, theme2, expect.any(Object));
+      expect(echarts.init).toHaveBeenCalledTimes(1);
+      expect(mockInstance.setTheme).toHaveBeenCalledWith(theme2);
     });
   });
 
@@ -3379,7 +3150,8 @@ describe("useEcharts", () => {
         expect(existingInstance.hideLoading).not.toHaveBeenCalled();
         expect(existingInstance.on).not.toHaveBeenCalled();
         expect(getGroupInstances("g")).toEqual([]);
-        expect(result.current.getWidth()).toBeUndefined();
+        result.current.resize();
+        expect(existingInstance.resize).not.toHaveBeenCalled();
 
         unmount();
         expect(existingInstance.off).not.toHaveBeenCalled();
@@ -3705,7 +3477,7 @@ describe("useEcharts", () => {
       throw stageError;
     };
 
-    it.each<[string, Partial<Parameters<typeof useEcharts>[0]>, (inst: MockInstance) => void]>([
+    it.each<[string, Partial<UseEchartsOptions>, (inst: MockInstance) => void]>([
       ["setOption", {}, (inst) => inst.setOption.mockImplementation(fail)],
       ["showLoading", { showLoading: true }, (inst) => inst.showLoading.mockImplementation(fail)],
       ["event bind", { onEvents: { click: () => {} } }, (inst) => inst.on.mockImplementation(fail)],
@@ -3735,6 +3507,32 @@ describe("useEcharts", () => {
       expect(getReferenceCount(element)).toBe(0);
       expect(mockInstance.dispose).toHaveBeenCalledTimes(1);
       expect(getGroupInstances("g")).toEqual([]);
+    });
+
+    it("surfaces the original error when the dispose that follows also fails", () => {
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      const disposeError = new Error("dispose failed");
+      const mockInstance = createMockInstance();
+      (echarts.init as ReturnType<typeof vi.fn>).mockReturnValue(mockInstance);
+      mockInstance.setOption.mockImplementation(fail);
+      mockInstance.dispose.mockImplementation(() => {
+        throw disposeError;
+      });
+      const onError = vi.fn((error: unknown) => {
+        throw error;
+      });
+
+      function Chart() {
+        const { ref } = useEcharts({ option: baseOption, onError });
+        return createElement("div", { ref });
+      }
+      render(createElement(Boundary, null, createElement(Chart)));
+
+      const element = (echarts.init as ReturnType<typeof vi.fn>).mock.calls[0]![0] as HTMLElement;
+      expect(onError).toHaveBeenCalledWith(stageError);
+      expect(errorSpy).toHaveBeenCalledWith("ECharts release failed:", disposeError);
+      // Evicted all the same, so the next mount cannot pick up a broken instance.
+      expect(getCachedInstance(element)).toBeUndefined();
     });
   });
 });

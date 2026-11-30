@@ -23,11 +23,12 @@ Thanks for your interest in improving `react-use-echarts`!
 - `vp check` – run format + lint + typecheck (via tsrs) in one command; `vp lint` runs Oxlint alone.
 - `vp test` – run all three Vitest projects once. Add `--project unit` (happy-dom), `--project browser` (real Chromium) or `--project examples` (smoke-tests every route of the examples app, served by `vp dev` on port 3190) to run just one.
 - `vp test watch` – run the suite in watch mode.
+- `vp run test:react-19.2` – pack the library and test it in `compat/react-19.2`, a consumer project pinned to the minimum supported React (see [Minimum React](#minimum-react)).
 - `vp test --coverage --project unit` – generate the v8 coverage reports, matching CI.
 - `vp build` – build the examples application into `site-dist/`.
 - `vp pack` – build the library (ESM) and type declarations into `dist/`. Runs `publint` + `attw` automatically.
 
-After installing Chromium, run `vp check --deny-warnings && vp test` before opening a pull request; this covers the unit, browser and examples projects. `--deny-warnings` matches CI, which fails on lint warnings as well as errors. CI additionally packs the library, enforces coverage and bundle budgets, repeats the unit project across its Node matrix, and runs the browser and examples projects on Node 26.
+After installing Chromium, run `vp check --deny-warnings && vp test` before opening a pull request; this covers the unit, browser and examples projects. `--deny-warnings` matches CI, which fails on lint warnings as well as errors. CI additionally packs the library, enforces coverage and bundle budgets, repeats the unit project across its Node matrix, and runs the browser and examples projects and the minimum-React consumer on Node 26.
 
 ## Editor and TypeScript 7
 
@@ -39,14 +40,24 @@ The project uses stable TypeScript 7 for command-line checking (`vp exec tsc -b`
 
 Vite+ owns the local Vite/Vitest/Oxlint/Oxfmt/Rolldown toolchain. To align this repo with a new Vite+ release, upgrade the global CLI first (`vp upgrade`), then run `vp migrate --no-interactive` from the repository root and review the diff. The migration updates the pnpm catalog, Vite/Vitest overrides, lockfile, and supported build configuration. Use `--full` only when also refreshing the Vite+ hook/editor/agent setup. Keep Vitest and its browser/coverage packages aligned with the version bundled by Vite+.
 
-Vite+ also manages the pnpm version pinned in `package.json`. Use `vp env pin pnpm@<version> --target package-manager --force` to upgrade it, then run `vp install` and verify `vp install --frozen-lockfile` before committing the updated manifest and lockfile.
+Vite+ also manages the pnpm version pinned in `package.json`. Use `vp env pin pnpm@<version> --target package-manager --force` to upgrade it, then run `vp install` and verify `vp install --frozen-lockfile` before committing the updated manifest and lockfile. `compat/react-19.2` carries the same `packageManager` pin and records it in its own lockfile: update the field there too, run `vp install` in that directory, and commit its lockfile with the rest (`vp run test:react-19.2` installs it frozen).
+
+## Minimum React
+
+The repository develops against the newest React, which hides what only the minimum peer does: React DOM 19.2 writes `innerHTML` again for every new `dangerouslySetInnerHTML` object (19.3 compares the strings), and `<Activity>` hides a portal's host but not the portal's own nodes. `compat/react-19.2` is a consumer project that keeps those covered:
+
+- It has its own `package.json`, `pnpm-workspace.yaml` (which makes it a separate pnpm project, outside the root catalog and overrides) and lockfile. `react` and `react-dom` are pinned to `19.2.0`, `@types/react*` to 19.2.x, and `react-use-echarts` is `file:../..` — pnpm copies the packed files (`dist`, per the `files` field), so the library resolves `react` from the consumer, as in a real install. The tools (Vite+, Playwright, TypeScript) are the repository's.
+- `vp run test:react-19.2` runs `vp pack`, a frozen install in the consumer, its Chromium tests (hydration and re-render of `<EChart ssr>` over markup rendered in Node, lazy init, `<Activity>` / `<Suspense>` keep-alive) and two `tsc --noEmit` programs (the tests; `types/`, which augments `Register` for the main and the server entry).
+- **The pins are the point.** Do not bump them with the repository's dependencies (Dependabot only watches `/`). Change them only when the peer range in the root `package.json` changes — then rename the directory and the script to match, run `vp install` inside it and commit its lockfile. `tests/versions.test.tsx` fails when anything but 19.2.0 is loaded.
+- The root `vp check` formats `compat/` but does not lint or type-check it: its dependencies exist only after its own install.
+- A fix for behavior that only shows on the minimum React needs a case here. Confirm it fails without the fix — the repository's own tests cannot.
 
 ## React Compiler
 
-The React Compiler runs through Babel (`@rolldown/plugin-babel` with `reactCompilerPreset()`) in the top-level `plugins` and in the index and development/index `pack[]` entries. The native Oxc compiler (`react({ compiler: true })`, backed by `oxc-transform-react`) works here but is deliberately deferred, for upstream reasons rather than technical ones. Last measured on 2026-11-11 with Vite+ 1.5.1 (tsdown 0.23.4), `@vitejs/plugin-react` 6.3.0 and `oxc-transform-react` 0.156.0 / 0.158.0:
+The React Compiler runs through Babel (`@rolldown/plugin-babel` with `reactCompilerPreset()`) in the top-level `plugins` and in the index, development/index and portal `pack[]` entries (`server` is left uncompiled so `EChartStatic` stays a plain function a Server Component can call). The native Oxc compiler (`react({ compiler: true })`, backed by `oxc-transform-react`) works here but is deliberately deferred, for upstream reasons rather than technical ones. Last measured on 2026-11-11 with Vite+ 1.5.1 (tsdown 0.23.4), `@vitejs/plugin-react` 6.3.0 and `oxc-transform-react` 0.156.0 / 0.158.0:
 
 - **Integration:** top-level `react({ compiler: true })` covers dev/build/tests. Each `pack[]` entry with React code needs its own `react({ compiler: true, exclude: [/\/node_modules\//, /\.d\.[cm]?ts$/] })`. Without the `.d.ts` exclude the pack still succeeds and publint/attw still pass, but `dist/index.d.ts` is emitted as an empty `export {}`, so diff the declarations whenever this changes. Rolldown/tsdown have no built-in `reactCompiler` option.
-- **Result:** 0.156.0 and 0.158.0 emit byte-identical `dist`. The native compiler caches `useLazyInit`, `useResizeObserver`, `useEcharts` and `EChart` (Babel: `useLazyInit` and `EChart`), passes all tests, and leaves `.d.ts` unchanged; `dist/index.js` gzips to 5.65 kB (Babel, built without its HMR cache reset: 5.58 kB). With `compiler: { logDiagnostics: true }` it reports only the three `react-hooks/exhaustive-deps` suppressions, in `useLazyInitForElement` and `useChartCore`, which both compilers skip.
+- **Result:** 0.156.0 and 0.158.0 emit byte-identical `dist`. The native compiler caches `useLazyInit`, `useResizeObserver`, `useEcharts` and `EChart` (Babel: `useLazyInit` and `EChart`), passes all tests, and leaves `.d.ts` unchanged; `dist/index.js` gzips to 5.65 kB (Babel, built without its HMR cache reset: 5.58 kB). With `compiler: { logDiagnostics: true }` it reports only the three `react-hooks/exhaustive-deps` suppressions, in `useLazyInitForElement` and `useChartCore`, which both compilers skip. (That measurement is of v3. Since v4, `EChart` opts out with `"use no memo"`: caching its props costs about 1.1 kB gzip and saves nothing `useEcharts` does not already dedup.)
 - **Revisit when all of these hold** (none did on the measurement date):
   - The peer range is settled (vitejs/vite-plugin-react#1437). It was reopened on 2026-11-02: the range is capped at `>=0.152.0 <0.157.0`, so it falls behind with each Oxc release, and pnpm reports 0.158.0 as an unmet peer.
   - plugin-react accepts an `oxc-transform-react` that has the fixes for oxc-project/oxc#26519 (outlined-closure `ReferenceError`) and #26161 (BigInt literals). Both shipped in 0.157.0, one release past the range; 0.156.0, the newest version it accepts, predates them.

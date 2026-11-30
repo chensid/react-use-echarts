@@ -9,7 +9,8 @@ echarts.use([BarChart, LineChart, GridComponent, TitleComponent, TooltipComponen
 // "dark" ships with ECharts 6 and "light" is its default theme, so neither needs
 // registration. "macarons" must be registered once at app entry:
 // `registerBuiltinThemes()` from "react-use-echarts/themes/registry".
-const THEMES = ["light", "dark", "macarons", "custom"] as const;
+// "auto" follows the system color scheme (prefers-color-scheme), live.
+const THEMES = ["light", "dark", "macarons", "custom", "auto"] as const;
 
 const ThemeSwitcher: React.FC = () => {
   const [themeIndex, setThemeIndex] = useState(0);
@@ -27,7 +28,7 @@ const ThemeSwitcher: React.FC = () => {
   const option: EChartsOption = {
     // Preview each theme on its own background, not this page's: "dark" ships one,
     // while the light themes are transparent and designed for a white page.
-    backgroundColor: currentTheme === "dark" ? undefined : "#ffffff",
+    backgroundColor: currentTheme === "dark" || currentTheme === "auto" ? undefined : "#ffffff",
     title: { text: `Theme: ${currentTheme}` },
     tooltip: { trigger: "axis" },
     xAxis: { type: "category", data: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] },
@@ -38,6 +39,8 @@ const ThemeSwitcher: React.FC = () => {
     ],
   };
 
+  // A theme change switches the live instance: the chart is not disposed and
+  // re-created, and `instance` keeps its identity.
   const { ref } = useEcharts({ option, theme });
 
   return (

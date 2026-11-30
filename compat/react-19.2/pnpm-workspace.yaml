@@ -1,0 +1,4 @@
+# This file makes the directory its own pnpm project, with its own lockfile:
+# without it pnpm would climb to the repository's workspace file and apply that
+# one's catalog and overrides here. Nothing in it is meant to be shared.
+packages: []

@@ -64,6 +64,14 @@ jobs:
         if: matrix.node == '26'
         run: vp test run --project examples
 
+      # The packed library in a consumer project pinned to the minimum peer
+      # (react / react-dom 19.2.0, compat/react-19.2): hydration, lazy init,
+      # keep-alive, and `tsc --noEmit` over the published declarations. The
+      # repo's own tests run on the newest React, which hides 19.2-only bugs.
+      - name: Test against the minimum React (react 19.2.0 consumer)
+        if: matrix.node == '26'
+        run: vp run test:react-19.2
+
       - name: Bundle size budget
         if: matrix.node == '26'
         run: vp run size

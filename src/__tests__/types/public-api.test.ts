@@ -1,20 +1,28 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as publicApi from "../../index";
+import type { ComposeOption } from "echarts/core";
+import type { LineSeriesOption } from "echarts/charts";
+import type { GridComponentOption } from "echarts/components";
+import type { DefaultLabelFormatterCallbackParams as CallbackDataParams } from "echarts";
+import { useChartDataView, useChartTooltip } from "../../portal";
 import type {
+  AutoResizeOptions,
   BuiltinTheme,
-  ChartFinder,
-  ChartLayout,
-  ChartScaleValue,
   EChartHandle,
   EChartProps,
   EChartsEventConfig,
   EChartsEventHandler,
   EChartsEventPayloadMap,
   EChartsEvents,
+  EChartsDefaults,
   EChartsInitOpts,
   EChartsOption,
+  EChartsProviderProps,
+  EChartSSROptions,
   LoadingOption,
   Payload,
+  Register,
+  RegisteredOption,
   ResizeOpts,
   SetOptionOpts,
   UseEchartsOptions,
@@ -33,20 +41,23 @@ type AxisBreakActionsAreNotEvents = Assert<
   IsNever<Extract<keyof EChartsEventPayloadMap, AxisBreakActionName>>
 >;
 type PublicTypeExports = {
+  AutoResizeOptions: AutoResizeOptions;
   BuiltinTheme: BuiltinTheme;
-  ChartFinder: ChartFinder;
-  ChartLayout: ChartLayout;
-  ChartScaleValue: ChartScaleValue;
   EChartHandle: EChartHandle;
   EChartProps: EChartProps;
   EChartsEventConfig: EChartsEventConfig;
   EChartsEventHandler: EChartsEventHandler;
   EChartsEventPayloadMap: EChartsEventPayloadMap;
   EChartsEvents: EChartsEvents;
+  EChartsDefaults: EChartsDefaults;
   EChartsInitOpts: EChartsInitOpts;
   EChartsOption: EChartsOption;
+  EChartsProviderProps: EChartsProviderProps;
+  EChartSSROptions: EChartSSROptions;
   LoadingOption: LoadingOption;
   Payload: Payload;
+  Register: Register;
+  RegisteredOption: RegisteredOption;
   ResizeOpts: ResizeOpts;
   SetOptionOpts: SetOptionOpts;
   UseEchartsOptions: UseEchartsOptions;
@@ -58,24 +69,35 @@ type PublicTypeExportsAreReachable = Assert<keyof PublicTypeExports extends stri
 const axisBreakEventIsPresent: AxisBreakEventIsPresent = true;
 const axisBreakActionsAreNotEvents: AxisBreakActionsAreNotEvents = true;
 const publicTypeExportsAreReachable: PublicTypeExportsAreReachable = true;
-const convertToPixelValue: Parameters<UseEchartsReturn["convertToPixel"]>[1] = [
-  1,
-  ["category", 2],
-  null,
-  undefined,
-];
-// Documented finder keys that ECharts' own ModelFinderObject typing omits.
-const documentedFinders: ChartFinder[] = [
-  "series",
-  { seriesIndex: 0, dataIndex: 1 },
-  { calendarIndex: 0 },
-  { polarId: "p" },
-  { singleAxisName: "axis" },
-  { matrixIndex: [0, 1] },
-];
-// @ts-expect-error — finder values keep ECharts' index query type.
-const badFinder: ChartFinder = { calendarIndex: { nested: true } };
-const layoutRect: NonNullable<ChartLayout>["rect"] = { x: 0, y: 0, width: 1, height: 1 };
+
+// Without a `Register` augmentation every API defaults to the full EChartsOption.
+type IsEqual<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+type DefaultOptionIsFull = Assert<IsEqual<RegisteredOption, EChartsOption>>;
+const defaultOptionIsFull: DefaultOptionIsFull = true;
+
+// A type argument narrows `option` and the imperative `setOption` to the
+// modules an app registers.
+type LineOnlyOption = ComposeOption<LineSeriesOption | GridComponentOption>;
+const lineOnly: UseEchartsOptions<LineOnlyOption> = {
+  option: { series: [{ type: "line", data: [1, 2, 3] }] },
+};
+const pieIsRejected: UseEchartsOptions<LineOnlyOption> = {
+  // @ts-expect-error — "pie" is not part of the composed option.
+  option: { series: [{ type: "pie", data: [1, 2, 3] }] },
+};
+type NarrowedSetOption = Parameters<UseEchartsReturn<LineOnlyOption>["setOption"]>[0];
+type SetOptionFollowsTheOption = Assert<IsEqual<NarrowedSetOption, LineOnlyOption>>;
+const setOptionFollowsTheOption: SetOptionFollowsTheOption = true;
+
+// The return surface is the reactive instance plus the calls the hook tracks.
+type ReturnKeys = Assert<
+  IsEqual<
+    keyof UseEchartsReturn,
+    "ref" | "instance" | "setOption" | "resize" | "dispatchAction" | "clear" | "appendData"
+  >
+>;
+const returnKeys: ReturnKeys = true;
+
 // Handler params are inferred for documented events without annotations.
 const typedEvents: EChartsEvents = {
   legendselectchanged: (params) => params.selected[params.name] satisfies boolean | undefined,
@@ -84,14 +106,59 @@ const typedEvents: EChartsEvents = {
   selectchanged: (params) => params.fromAction satisfies "select" | "unselect" | "toggleSelected",
   rendered: (params) => params.elapsedTime satisfies number,
   finished: () => undefined,
+  // zrender pointer events (blank-area clicks included) carry pixel coordinates.
+  "zr:click": (event) => event.offsetX satisfies number,
+  "zr:mousewheel": (event) => event.stop(),
+  // The two zrender events that are not pointer events have their own payloads.
+  "zr:rendered": (event) => event.elapsedTime satisfies number,
+  "zr:globalout": (event) => event.event satisfies Event,
   // @ts-expect-error — legend payloads carry `selected`, not `data`.
   legendselected: (params) => params.data,
+};
+
+const zrPayloadsAreNotAllPointerEvents: EChartsEvents = {
+  // @ts-expect-error — a frame report has no `stop()`.
+  "zr:rendered": (event) => event.stop(),
+  // @ts-expect-error — nor does `globalout`, and it has no coordinates.
+  "zr:globalout": (event) => event.offsetX,
+  // A name the library does not list stays open.
+  "zr:custom": (event: { anything: string }) => event.anything,
+};
+
+// The callbacks the portal hooks return go where the README puts them, whatever
+// the type argument: it only narrows what `render` receives.
+type TooltipReturn = ReturnType<typeof useChartTooltip>;
+type DataViewReturn = ReturnType<typeof useChartDataView>;
+declare const tooltip: TooltipReturn;
+declare const dataView: DataViewReturn;
+const portalCallbacksFitTheOption = (): EChartsOption => ({
+  tooltip: { trigger: "axis", formatter: tooltip.formatter },
+  toolbox: { feature: { dataView: { optionToContent: dataView.optionToContent } } },
+  series: [
+    {
+      type: "line",
+      tooltip: { formatter: tooltip.formatter },
+      data: [1],
+    },
+  ],
+});
+const useNarrowedRender = () => {
+  const axis = useChartTooltip<CallbackDataParams[]>((params) => params.length);
+  const view = useChartDataView<ComposeOption<LineSeriesOption>>((option) =>
+    Array.isArray(option.series) ? option.series.length : 0,
+  );
+  const option: EChartsOption = {
+    tooltip: { formatter: axis.formatter },
+    toolbox: { feature: { dataView: { optionToContent: view.optionToContent } } },
+  };
+  return option;
 };
 
 describe("public API types", () => {
   it("exposes the intended runtime API from the package root", () => {
     expect(Object.keys(publicApi).sort()).toEqual([
       "EChart",
+      "EChartsProvider",
       "isBuiltinTheme",
       "isKnownTheme",
       "mergeRefs",
@@ -107,17 +174,24 @@ describe("public API types", () => {
     expect(axisBreakActionsAreNotEvents).toBe(true);
   });
 
-  it("accepts the coordinate tuples supported by ECharts convertToPixel", () => {
-    expect(convertToPixelValue).toEqual([1, ["category", 2], null, undefined]);
+  it("defaults to EChartsOption and narrows through the type argument", () => {
+    expect(defaultOptionIsFull).toBe(true);
+    expect(setOptionFollowsTheOption).toBe(true);
+    expect(lineOnly.option.series).toHaveLength(1);
+    expect(pieIsRejected.option.series).toHaveLength(1);
   });
 
-  it("accepts every documented finder key and types convertToLayout results", () => {
-    expect(documentedFinders).toHaveLength(6);
-    expect(badFinder).toBeDefined();
-    expect(layoutRect.width).toBe(1);
+  it("returns only the instance and the tracked imperative calls", () => {
+    expect(returnKeys).toBe(true);
   });
 
   it("infers payload types for documented events", () => {
-    expect(Object.keys(typedEvents)).toHaveLength(7);
+    expect(Object.keys(typedEvents)).toHaveLength(11);
+    expect(Object.keys(zrPayloadsAreNotAllPointerEvents)).toHaveLength(3);
+  });
+
+  it("types the portal callbacks as ECharts declares them", () => {
+    expect(portalCallbacksFitTheOption).toBeTypeOf("function");
+    expect(useNarrowedRender).toBeTypeOf("function");
   });
 });

@@ -24,7 +24,8 @@ const NATIVE_BUILTIN_THEME_NAMES: ReadonlySet<string> = new Set<string>(["light"
  */
 const ECHARTS_NATIVE_THEME_NAMES: ReadonlySet<string> = new Set<string>(["default", "dark"]);
 
-const THEME_STATE_KEY = "__react_use_echarts_theme_state__";
+// Versioned: a v3 copy of this library keeps its own (differently shaped) state.
+const THEME_STATE_KEY = "__react_use_echarts_theme_state_v4__";
 
 /**
  * Registration state shared through a `globalThis` singleton, so two bundled
@@ -49,18 +50,10 @@ type ThemeGlobal = typeof globalThis & {
   [THEME_STATE_KEY]?: ThemeRegistryState;
 };
 const themeGlobal = globalThis as ThemeGlobal;
-const state: ThemeRegistryState =
-  themeGlobal[THEME_STATE_KEY] ??
-  (themeGlobal[THEME_STATE_KEY] = {
-    registeredBuiltinThemeNames: new Set<BuiltinTheme>(),
-    knownThemeNames: new Set<string>(),
-    // Fields read by react-use-echarts <= 3.1, which registered custom theme
-    // objects under generated names. An older copy sharing this singleton
-    // would crash on a state object created without them.
-    customThemeCache: new WeakMap<object, string>(),
-    contentHashCache: new Map<string, string>(),
-    customThemeCounter: 0,
-  } as ThemeRegistryState);
+const state: ThemeRegistryState = (themeGlobal[THEME_STATE_KEY] ??= {
+  registeredBuiltinThemeNames: new Set<BuiltinTheme>(),
+  knownThemeNames: new Set<string>(),
+});
 
 /**
  * Check if a theme name is a built-in theme
@@ -107,6 +100,74 @@ export function markBuiltinThemeRegistered(themeName: BuiltinTheme): void {
 }
 
 /**
+ * Whether ECharts is known to hold a theme under this name: one of its own
+ * (`"default"`, `"dark"`), or one registered through this library
+ * (`registerCustomTheme`, `registerBuiltinThemes`). `false` does not mean
+ * "unregistered" — a direct `echarts.registerTheme()` call is invisible here.
+ * 判断 ECharts 是否确定注册了该主题名：自带主题或经由本库注册的主题。返回 `false` 不代表
+ * 未注册（直接调用 `echarts.registerTheme()` 的名称在此不可见）。
+ */
+export function isThemeRegistered(themeName: string): boolean {
+  return (
+    ECHARTS_NATIVE_THEME_NAMES.has(themeName) ||
+    state.knownThemeNames.has(themeName) ||
+    state.registeredBuiltinThemeNames.has(themeName as BuiltinTheme)
+  );
+}
+
+/**
+ * Resolve the `theme` option to what ECharts takes: a theme name, a theme
+ * object (ECharts clones it, so it is passed through unregistered), or `null`
+ * for the default theme. The built-in `"light"` *is* the default theme unless
+ * the app registered its own theme under that name with `registerCustomTheme`.
+ * 将 theme 解析为 ECharts 接受的值：主题名、主题对象（ECharts 会克隆，无需注册）或 null
+ *（默认主题）。内置 `"light"` 即默认主题，除非应用用 `registerCustomTheme` 以该名称注册了主题。
+ */
+export function resolveTheme(theme: unknown): string | object | null {
+  // Public types forbid null, but JS callers can still pass it (typeof null is "object").
+  if (theme == null) return null;
+  if (typeof theme === "string") {
+    return theme === "light" && !state.knownThemeNames.has(theme) ? null : theme;
+  }
+  return typeof theme === "object" ? theme : null;
+}
+
+const warnedThemeNames = new Set<string>();
+
+/**
+ * Warn about a theme name ECharts will ignore: a built-in that still needs
+ * `registerBuiltinThemes()`, or a name this library has not seen registered.
+ * dev 专用：对 ECharts 会忽略的主题名给出警告（未注册的内置主题，或本库未见过注册的名称）。
+ */
+export function warnUnknownTheme(theme: unknown): void {
+  if (
+    process.env.NODE_ENV === "production" ||
+    process.env.NODE_ENV === "test" ||
+    typeof theme !== "string" ||
+    warnedThemeNames.has(theme)
+  ) {
+    return;
+  }
+
+  if (isBuiltinTheme(theme)) {
+    if (isBuiltinThemeRegistered(theme)) return;
+    warnedThemeNames.add(theme);
+    console.warn(
+      `react-use-echarts: built-in theme "${theme}" was not registered. ` +
+        `Import registerBuiltinThemes() from "react-use-echarts/themes/registry" and call it once before using it ` +
+        `("light" and "dark" need no registration). Unregistered themes are ignored by ECharts.`,
+    );
+  } else if (!isKnownTheme(theme)) {
+    warnedThemeNames.add(theme);
+    console.warn(
+      `react-use-echarts: theme "${theme}" is not built-in and this library has not seen it registered. ` +
+        `If you registered it with echarts.registerTheme(), it works as-is; registerCustomTheme() does the same and silences this warning. ` +
+        `Otherwise check the name for typos: ECharts ignores unregistered themes.`,
+    );
+  }
+}
+
+/**
  * Register a custom theme
  * 注册自定义主题
  * @param themeName Theme name
@@ -126,5 +187,6 @@ export function registerCustomTheme(themeName: string, themeConfig: object): voi
 export function __resetThemeStateForTesting__(): void {
   state.knownThemeNames.clear();
   state.registeredBuiltinThemeNames.clear();
+  warnedThemeNames.clear();
   resetDevWarnings();
 }

@@ -4,8 +4,10 @@ import {
   isBuiltinTheme,
   isBuiltinThemeRegistered,
   isKnownTheme,
+  isThemeRegistered,
   markBuiltinThemeRegistered,
   registerCustomTheme,
+  resolveTheme,
   __resetThemeStateForTesting__,
 } from "../../themes";
 
@@ -88,15 +90,52 @@ describe("themes utilities", () => {
       registerCustomTheme("shared-theme", { color: ["#shared"] });
 
       const globalState = (globalThis as Record<string, unknown>)[
-        "__react_use_echarts_theme_state__"
-      ] as Record<string, unknown> & { knownThemeNames: Set<string> };
+        "__react_use_echarts_theme_state_v4__"
+      ] as { knownThemeNames: Set<string> };
 
       expect(globalState.knownThemeNames.has("shared-theme")).toBe(true);
       expect(isKnownTheme("shared-theme")).toBe(true);
-      // Older library copies (<= 3.1) sharing the singleton read these fields.
-      expect(globalState.customThemeCache).toBeInstanceOf(WeakMap);
-      expect(globalState.contentHashCache).toBeInstanceOf(Map);
-      expect(globalState.customThemeCounter).toBe(0);
+    });
+
+    it("uses a versioned key, so a v3 copy of the library keeps its own state", () => {
+      expect("__react_use_echarts_theme_state__" in globalThis).toBe(false);
+    });
+  });
+
+  describe("resolveTheme", () => {
+    it("maps nullish and non-theme values to the default theme", () => {
+      expect(resolveTheme(undefined)).toBeNull();
+      expect(resolveTheme(null)).toBeNull();
+      expect(resolveTheme(true)).toBeNull();
+    });
+
+    it("passes names and theme objects through", () => {
+      const theme = { color: ["#111"] };
+      expect(resolveTheme("dark")).toBe("dark");
+      expect(resolveTheme("anything")).toBe("anything");
+      expect(resolveTheme(theme)).toBe(theme);
+    });
+
+    it("treats light as the default theme unless the app registered one under that name", () => {
+      expect(resolveTheme("light")).toBeNull();
+      registerCustomTheme("light", { color: ["#fff"] });
+      expect(resolveTheme("light")).toBe("light");
+    });
+  });
+
+  describe("isThemeRegistered", () => {
+    it("knows ECharts' own themes and the ones registered through the library", () => {
+      expect(isThemeRegistered("dark")).toBe(true);
+      expect(isThemeRegistered("default")).toBe(true);
+      // Built-in names are not registered until their registrar ran.
+      expect(isThemeRegistered("macarons")).toBe(false);
+      expect(isThemeRegistered("light")).toBe(false);
+      expect(isThemeRegistered("mine")).toBe(false);
+
+      registerCustomTheme("mine", {});
+      markBuiltinThemeRegistered("macarons");
+      expect(isThemeRegistered("mine")).toBe(true);
+      expect(isThemeRegistered("macarons")).toBe(true);
     });
   });
 
