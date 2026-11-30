@@ -13,6 +13,15 @@ interface BoundEvent {
   readonly context: object | undefined;
 }
 
+/**
+ * `zr:`-prefixed names bind on the zrender instance, which also reports events
+ * on blank areas of the chart (ECharts' own mouse events only fire on graphic
+ * elements). zrender's `on` has no component query, so `query` is ignored.
+ * 以 `zr:` 为前缀的事件绑定到 zrender 实例（可收到图表空白区域的事件）；zrender 的 `on`
+ * 不支持组件 query，因此忽略 `query`。
+ */
+const ZR_PREFIX = "zr:";
+
 /** Bindings keyed by event name. 按事件名索引的绑定记录。 */
 export type BoundEvents = Map<string, BoundEvent>;
 
@@ -51,7 +60,9 @@ export function bindEvents(
       readHandler(latest.current.onEvents?.[eventName])?.call(this, params);
     };
     bound.set(eventName, { proxy, query, context });
-    if (query !== undefined) {
+    if (eventName.startsWith(ZR_PREFIX)) {
+      instance.getZr().on(eventName.slice(ZR_PREFIX.length), proxy, context);
+    } else if (query !== undefined) {
       instance.on(eventName, query, proxy, context);
     } else {
       instance.on(eventName, proxy, context);
@@ -91,6 +102,10 @@ export function bindingsMatch(bound: BoundEvents | undefined, events: EChartsEve
 export function unbindEvents(instance: ECharts, bound: BoundEvents | undefined): void {
   if (!bound) return;
   for (const [eventName, { proxy }] of bound) {
-    instance.off(eventName, proxy);
+    if (eventName.startsWith(ZR_PREFIX)) {
+      instance.getZr().off(eventName.slice(ZR_PREFIX.length), proxy);
+    } else {
+      instance.off(eventName, proxy);
+    }
   }
 }

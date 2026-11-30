@@ -61,7 +61,7 @@ const DynamicChart: React.FC = () => {
   // Create the data and option once. The option keeps one reference for the
   // component's lifetime, so re-renders (the point counter, Start/Stop) never
   // re-apply it over the live chart; the interval below streams through
-  // setOption instead. A theme switch re-creates the chart from this option,
+  // setOption instead. A theme switch redraws the chart from this option,
   // whose arrays the interval has kept up to date.
   const [initial] = useState(() => {
     const data = generateInitialData();

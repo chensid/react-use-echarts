@@ -1,77 +1,33 @@
 import { useEffect, useMemo, useRef, useState, useLayoutEffect } from "react";
 import * as echarts from "echarts/core";
-import type { ECharts, SetOptionOpts } from "echarts/core";
-import type { EChartsOption } from "echarts";
+import type { ECharts, EChartsCoreOption, SetOptionOpts } from "echarts/core";
 import type {
-  ChartFinder,
   EChartsEvents,
-  EChartsFinder,
   UseEchartsOptions,
   UseEchartsReturn,
   LoadingOption,
 } from "../../types";
 import {
-  getCachedInstance,
+  acquireCachedInstance,
   setCachedInstance,
   releaseCachedInstance,
+  settleCachedInstance,
 } from "../../utils/instance-cache";
 import { updateGroup } from "../../utils/connect";
-import { isBuiltinTheme, isBuiltinThemeRegistered, isKnownTheme } from "../../themes";
+import { isThemeRegistered, resolveTheme, warnUnknownTheme } from "../../themes";
 import { shallowEqual } from "../../utils/shallow-equal";
 import { computeStableKey } from "../../utils/stable-key";
-import {
-  warnedThemeNames,
-  warnMissingRegistration,
-  warnZeroSizeContainer,
-} from "../../utils/dev-warnings";
+import { warnMissingRegistration, warnZeroSizeContainer } from "../../utils/dev-warnings";
 import { reportEffectError, routeImperativeError } from "../../utils/error";
+import { buildSignature, planUpdate, type OptionSignature } from "../../utils/update-plan";
 import { bindEvents, bindingsMatch, unbindEvents, type BoundEvents } from "./event-utils";
-
-/**
- * Resolve the `theme` prop to what `echarts.init` accepts: a theme name, a
- * theme object (ECharts clones it, so it is passed through unregistered), or
- * `null` for the default theme. Emits dev-only warnings for unregistered names,
- * so call it from effects only.
- * 将 theme 解析为 echarts.init 接受的值：主题名、主题对象（ECharts 会克隆，无需注册）
- * 或 null（默认主题）。会输出 dev 警告，仅在 effect 内调用。
- */
-function resolveTheme(theme: string | object | undefined): string | object | null {
-  // Public type forbids null, but JS callers can still pass it (typeof null is "object").
-  if (theme == null) return null;
-  if (typeof theme === "string") {
-    if (
-      process.env.NODE_ENV !== "production" &&
-      process.env.NODE_ENV !== "test" &&
-      !warnedThemeNames.has(theme)
-    ) {
-      if (isBuiltinTheme(theme)) {
-        if (!isBuiltinThemeRegistered(theme)) {
-          warnedThemeNames.add(theme);
-          console.warn(
-            `react-use-echarts: built-in theme "${theme}" was not registered. ` +
-              `Import registerBuiltinThemes() from "react-use-echarts/themes/registry" and call it once before using it ` +
-              `("light" and "dark" need no registration). Unregistered themes are ignored by ECharts.`,
-          );
-        }
-      } else if (!isKnownTheme(theme)) {
-        warnedThemeNames.add(theme);
-        console.warn(
-          `react-use-echarts: theme "${theme}" is not built-in and this library has not seen it registered. ` +
-            `If you registered it with echarts.registerTheme(), it works as-is; registerCustomTheme() does the same and silences this warning. ` +
-            `Otherwise check the name for typos: ECharts ignores unregistered themes.`,
-        );
-      }
-    }
-    return theme;
-  }
-  return typeof theme === "object" ? theme : null;
-}
+import { currentPixelRatio } from "./use-media";
 
 // --- Types ---
 
 interface LastApplied {
-  option: EChartsOption;
-  /** `computeStableKey` of the opts passed with `option`. */
+  option: EChartsCoreOption;
+  /** `computeStableKey` of the `setOptionOpts` declared with `option`. */
   optsKey: string | null;
 }
 
@@ -80,7 +36,10 @@ interface LastLoading {
   loadingOption: LoadingOption | undefined;
 }
 
-type ChartCoreConfig = Omit<UseEchartsOptions, "lazyInit" | "autoResize">;
+type ChartCoreConfig = Omit<
+  UseEchartsOptions<EChartsCoreOption>,
+  "lazyInit" | "autoResize" | "followDevicePixelRatio"
+>;
 
 /**
  * Values read at call time rather than captured by an effect, synced by a
@@ -97,19 +56,195 @@ interface ImperativeLatest {
   onEvents: EChartsEvents | undefined;
 }
 
-// ECharts types convertToPixel / convertFromPixel without the third `opt` that
-// the runtime and API docs accept. (`ChartFinder` likewise widens its finder
-// typing with documented keys such as `calendarIndex`.)
-type ConvertWithOpt = (
-  this: ECharts,
-  finder: ChartFinder,
-  value: unknown,
-  opt?: unknown,
-) => number | number[];
+/**
+ * What this hook knows about the chart it drives. One mutable object in a ref,
+ * never read during render. Every `last*` field records the last *attempted*
+ * input — in a `finally`, even when the call throws — so a sync step dedups a
+ * known-bad call instead of replaying it and firing onError twice; a new prop
+ * value still retries.
+ *
+ * The record outlives a release: when React hides the subtree and shows it
+ * again, the lifecycle effect gets the same instance back (see instance-cache)
+ * and only applies what changed while it was hidden.
+ */
+interface ChartState {
+  /**
+   * The instance this hook holds a cache reference to. The sync effects and
+   * imperative methods act only through it: on an element another hook also
+   * uses, the cached instance isn't ours until our own lifecycle effect has
+   * acquired it (a deferred lazyInit hook must not write to, bind on, or group
+   * someone else's chart).
+   */
+  owned: ECharts | undefined;
+  /** The instance last held, kept after release to recognize a revive. */
+  last: ECharts | undefined;
+  /** Last declarative option + opts attempted. Imperative calls don't touch it. */
+  applied: LastApplied | null;
+  /**
+   * Shape of the option the chart is known to show, for planning the next
+   * update. `undefined`: nothing to compare with, and a plain merge is exact
+   * (a new or cleared chart). `null`: the chart drifted from anything the hook
+   * can vouch for (an imperative write, a failed or hand-tuned `setOption`),
+   * so the next declarative update rebuilds it.
+   */
+  signature: OptionSignature | null | undefined;
+  /** `computeStableKey` of the theme the instance shows. */
+  themeKey: string | null;
+  loading: LastLoading | null;
+  /**
+   * The group this hook last assigned. Deduped against this, not the
+   * runtime-writable `instance.group` (a consumer mutating that would desync
+   * groupMembers), and recording it after a partial move keeps the next switch
+   * from removeFromGroup-ing a stale id.
+   */
+  group: string | undefined;
+  /** Proxies currently bound (undefined when none). */
+  bound: BoundEvents | undefined;
+}
+
+/** The declarative inputs a sync step works from. */
+interface Declared {
+  option: EChartsCoreOption;
+  setOptionOpts: SetOptionOpts | undefined;
+  optsKey: string | null;
+  theme: unknown;
+  themeKey: string | null;
+}
+
+type Report = (error: unknown, message: string) => void;
 
 // `ref` is owned by the outer `useEcharts` (callback-ref + cleanup lives
 // there); useChartCore returns everything else from the public surface.
-type ChartCoreReturn = Omit<UseEchartsReturn, "ref">;
+type ChartCoreReturn = Omit<UseEchartsReturn<EChartsCoreOption>, "ref">;
+
+// --- Sync steps (shared by the lifecycle effect and the per-prop effects) ---
+
+function isObject(value: unknown): value is object {
+  return typeof value === "object" && value !== null;
+}
+
+function optionIsCurrent(state: ChartState, declared: Declared): boolean {
+  const applied = state.applied;
+  return applied?.option === declared.option && applied.optsKey === declared.optsKey;
+}
+
+/**
+ * Apply the declarative option so the chart shows exactly that option. Unless
+ * `setOptionOpts` sets `notMerge` / `replaceMerge` itself, the flags come from
+ * comparing the option's shape with the previous one (see utils/update-plan):
+ * a plain merge when nothing was removed, otherwise the smallest update that
+ * also removes what the new option dropped.
+ */
+function applyOption(state: ChartState, instance: ECharts, declared: Declared, report: Report) {
+  const { option, setOptionOpts } = declared;
+  try {
+    let opts = setOptionOpts;
+    let signature: OptionSignature | null = null;
+    if (
+      setOptionOpts?.notMerge === undefined &&
+      setOptionOpts?.replaceMerge === undefined &&
+      isObject(option)
+    ) {
+      signature = buildSignature(option);
+      const previous = state.signature;
+      if (previous === null) {
+        // `$action` targets the existing graphic tree, so it is never reset;
+        // the rebuild is owed to the first option without it.
+        if (signature.hasAction) signature.owesReset = true;
+        else opts = { ...setOptionOpts, notMerge: true };
+      } else if (previous) {
+        const plan = planUpdate(previous, signature);
+        if (plan.notMerge || plan.replaceMerge) opts = { ...setOptionOpts, ...plan };
+      }
+    }
+    // A throwing setOption may have changed part of the model: only a call
+    // that returns establishes the next baseline.
+    state.signature = null;
+    instance.setOption(option, opts);
+    state.signature = signature;
+  } catch (error) {
+    report(error, "ECharts setOption failed:");
+  } finally {
+    state.applied = { option, optsKey: declared.optsKey };
+  }
+}
+
+/**
+ * Switch the theme of a live instance. ECharts' `setTheme()` rebuilds the chart
+ * from its option backup, which is the *first* option ever set unless every
+ * later call used `notMerge` — after a few merges it would snap back to stale
+ * data. So the backup is first reset to the current declarative option;
+ * `lazyUpdate` leaves that call's render to `setTheme()`, and the switch costs
+ * a single update. Like any `notMerge`, it drops imperative and interaction
+ * state.
+ */
+function switchTheme(state: ChartState, instance: ECharts, declared: Declared, report: Report) {
+  const { option, setOptionOpts, theme } = declared;
+  try {
+    const { replaceMerge: _replaceMerge, ...opts } = setOptionOpts ?? {};
+    state.signature = null;
+    instance.setOption(option, { ...opts, notMerge: true, lazyUpdate: true });
+
+    const resolved = resolveTheme(theme);
+    // ECharts ignores a name it holds no theme for and keeps the current one,
+    // whereas `init` falls back to the default theme. Reset first so a name the
+    // library can't vouch for ends up the same either way.
+    if (typeof resolved === "string" && !isThemeRegistered(resolved)) instance.setTheme({});
+    instance.setTheme(resolved ?? {});
+    state.signature = isObject(option) ? buildSignature(option) : null;
+  } catch (error) {
+    report(error, "ECharts theme switch failed:");
+  } finally {
+    state.themeKey = declared.themeKey;
+    state.applied = { option, optsKey: declared.optsKey };
+  }
+}
+
+/** showLoading / hideLoading; shallowEqual dedups inline loadingOption objects. */
+function syncLoading(
+  state: ChartState,
+  instance: ECharts,
+  showLoading: boolean,
+  loadingOption: LoadingOption | undefined,
+  report: Report,
+) {
+  const last = state.loading;
+  if (last && last.showLoading === showLoading && shallowEqual(last.loadingOption, loadingOption))
+    return;
+
+  // showLoading can throw via user-registered custom loading types.
+  try {
+    if (showLoading) {
+      instance.showLoading(loadingOption);
+    } else if (last) {
+      // Nothing recorded means nothing shown: a new chart needs no hideLoading.
+      instance.hideLoading();
+    }
+  } catch (error) {
+    report(error, "ECharts loading toggle failed:");
+  } finally {
+    state.loading = { showLoading, loadingOption };
+  }
+}
+
+function syncGroup(
+  state: ChartState,
+  instance: ECharts,
+  group: string | undefined,
+  report: Report,
+  message: string,
+) {
+  const current = state.group;
+  if (current === group) return;
+
+  try {
+    updateGroup(instance, current, group);
+  } catch (error) {
+    report(error, message);
+  } finally {
+    state.group = group;
+  }
+}
 
 // --- Hook ---
 
@@ -117,13 +252,18 @@ type ChartCoreReturn = Omit<UseEchartsReturn, "ref">;
  * Core chart hook: manages instance lifecycle, option sync, and event binding.
  *
  * Owns all internal refs and shared mutable state — callers pass raw values only.
+ * `epoch` is a structural counter: a new value recreates the instance. It is
+ * the pixel-ratio counter, `undefined` unless the chart follows the ratio.
+ * `attached` reports the node the container ref points at right now.
  * 核心图表 hook：管理实例生命周期、option 同步和事件绑定。
- * 内部管理所有 ref 和共享可变状态——调用方仅传入原始值。
+ * 内部管理所有 ref 和共享可变状态——调用方仅传入原始值。`epoch` 变化会重建实例。
  */
 export function useChartCore(
   element: HTMLDivElement | null,
   shouldInit: boolean,
   config: ChartCoreConfig,
+  epoch: number | undefined,
+  attached: { readonly current: HTMLElement | null },
 ): ChartCoreReturn {
   const {
     option,
@@ -151,28 +291,20 @@ export function useChartCore(
     latestRef.current.onEvents = onEvents;
   });
 
-  // --- Internal shared state ---
-  // Proxies currently bound (undefined when none): Event Rebinding dedups
-  // against them, and cleanup unbinds them.
-  const lastBoundRef = useRef<BoundEvents | undefined>(undefined);
-  // Last *attempted* inputs. Each is recorded in a `finally`, even when the
-  // call throws, so a sync effect dedups a known-bad call instead of replaying
-  // it and firing onError twice; a new prop value still retries.
-  const lastAppliedRef = useRef<LastApplied | null>(null);
-  const lastLoadingRef = useRef<LastLoading | null>(null);
-  // The group this hook last assigned. Group Switch dedups against it, not the
-  // runtime-writable `instance.group` (a consumer mutating that would desync
-  // groupMembers), and recording it after a partial move keeps the next switch
-  // from removeFromGroup-ing a stale id.
-  const lastGroupRef = useRef<string | undefined>(undefined);
+  const stateRef = useRef<ChartState>(null!);
+  if (stateRef.current === null) {
+    stateRef.current = {
+      owned: undefined,
+      last: undefined,
+      applied: null,
+      signature: undefined,
+      themeKey: null,
+      loading: null,
+      group: undefined,
+      bound: undefined,
+    };
+  }
 
-  // The instance this hook holds a cache reference to, set by the lifecycle
-  // effect. The sync effects and imperative methods act only through it: on an
-  // element another hook also uses, the cached instance isn't ours until our
-  // own lifecycle effect has acquired it (a deferred lazyInit hook must not
-  // write to, bind on, or group someone else's chart). A ref, so the methods
-  // work in the gap before `liveInstance` commits.
-  const ownedRef = useRef<ECharts | undefined>(undefined);
   // Reactive instance for consumers' `useEffect([instance])`.
   const [liveInstance, setLiveInstance] = useState<ECharts | undefined>(undefined);
 
@@ -185,121 +317,186 @@ export function useChartCore(
   // wrapper would never compare equal and setOption would re-run every render.
   const setOptionOptsKey = useMemo(() => computeStableKey(setOptionOpts), [setOptionOpts]);
 
+  const declared: Declared = { option, setOptionOpts, optsKey: setOptionOptsKey, theme, themeKey };
+  // Effect-time failures: a throw would disrupt React's commit.
+  const report: Report = (error, message) =>
+    reportEffectError(error, latestRef.current.onError, message);
+
   // =====================================================================
-  // INSTANCE LIFECYCLE (init / recreate / cleanup)
+  // INSTANCE LIFECYCLE (acquire / recreate / release)
   //
-  // A theme / renderer / initOpts change disposes the instance and creates a
-  // new one, re-applying all state (option, events, loading, group).
+  // A renderer / initOpts / epoch change disposes the instance and creates a
+  // new one; a theme change does not (see THEME SYNC). Everything the chart
+  // shows is then brought up to date through the same dedup'd sync steps the
+  // per-prop effects use: on a new instance nothing is recorded, so all of it
+  // is applied; on an instance this hook gets back after React hid and
+  // re-showed the subtree, only what changed in the meantime.
   //
-  // Theme changes recreate rather than call ECharts 6 `setTheme()`: its docs
-  // warn that after several merge-mode `setOption` calls it rebuilds from the
-  // first option backup unless every call used `notMerge`. This library merges
-  // by default, so the chart would snap back to stale data.
+  // Cleanup only releases the reference. Disposal is decided afterwards — by
+  // this effect's next run, or by the SETTLE effect — which is what lets a
+  // hidden `<Activity>` keep its instance (see utils/instance-cache).
   // =====================================================================
   useLayoutEffect(() => {
     if (!shouldInit || !element) return;
 
+    const state = stateRef.current;
     warnZeroSizeContainer(element);
+    warnUnknownTheme(theme);
 
-    const resolvedTheme = resolveTheme(theme);
-
-    let instance = getCachedInstance(element);
-    if (instance) {
-      if (process.env.NODE_ENV !== "production" && process.env.NODE_ENV !== "test") {
+    // Structural identity: an idle instance cached for another key is stale.
+    const cacheKey = `${renderer}\n${initOptsKey}\n${epoch}`;
+    const acquired = acquireCachedInstance(element, cacheKey);
+    let instance: ECharts;
+    if (acquired) {
+      instance = acquired.instance;
+      if (
+        process.env.NODE_ENV !== "production" &&
+        process.env.NODE_ENV !== "test" &&
+        !acquired.revived
+      ) {
         console.warn(
           "react-use-echarts: multiple hooks share the same DOM element. " +
-            "The shared instance is reused; theme/renderer/initOpts changes from later hooks are ignored, " +
-            "and option/events/loading/group writes from later hooks overwrite earlier ones.",
+            "The shared instance is reused; renderer/initOpts changes from later hooks are ignored, " +
+            "and option/theme/events/loading/group writes from later hooks overwrite earlier ones.",
         );
       }
     } else {
       try {
-        instance = echarts.init(element, resolvedTheme, {
+        // ECharts owns the container: drop a server-rendered placeholder. The
+        // canvas painter clears the container itself, the SVG painter appends.
+        if (element.firstChild) element.textContent = "";
+        instance = echarts.init(element, resolveTheme(theme), {
           renderer,
           ...initOpts,
+          // A chart that follows the pixel ratio is told the current one:
+          // zrender's own default dates from when its module loaded. Last, so
+          // an `initOpts.devicePixelRatio` of `undefined` or `null` — with
+          // which the chart still follows — cannot take its place.
+          ...(epoch === undefined ? null : { devicePixelRatio: currentPixelRatio() }),
         });
       } catch (error) {
         warnMissingRegistration(error);
-        reportEffectError(error, latestRef.current.onError, "ECharts init failed:");
+        report(error, "ECharts init failed:");
         return;
       }
+      instance = setCachedInstance(element, instance, cacheKey);
     }
-    const owned = setCachedInstance(element, instance);
-    ownedRef.current = owned;
+
+    // Anything but our own instance coming back starts from a clean record.
+    const ours = acquired?.revived === true && state.last === instance;
+    if (!ours) {
+      state.applied = null;
+      state.signature = undefined;
+      state.themeKey = themeKey;
+      state.loading = null;
+      state.group = undefined;
+    }
+    state.owned = state.last = instance;
 
     const cleanup = () => {
-      ownedRef.current = undefined;
-      lastAppliedRef.current = null;
-      lastLoadingRef.current = null;
+      state.owned = undefined;
       setLiveInstance(undefined);
 
-      // Release must run on unmount or the instance leaks. Neither off() nor
-      // dispose throws on real ECharts; the guards keep a misbehaving one from
-      // skipping release or disrupting React's commit.
+      // The release must run or the instance leaks. off() doesn't throw on real
+      // ECharts; the guard keeps a misbehaving one from skipping the release or
+      // disrupting React's commit.
       try {
-        try {
-          unbindEvents(owned, lastBoundRef.current);
-        } catch (error) {
-          reportEffectError(error, latestRef.current.onError, "ECharts event unbind failed:");
-        }
+        unbindEvents(instance, state.bound);
+      } catch (error) {
+        report(error, "ECharts event unbind failed:");
       } finally {
-        lastBoundRef.current = undefined;
-        try {
-          releaseCachedInstance(element);
-        } catch (error) {
-          reportEffectError(error, latestRef.current.onError, "ECharts release failed:");
-        }
+        state.bound = undefined;
+        releaseCachedInstance(element);
       }
     };
 
     // Each stage reports its own failure, but an onError that rethrows still
     // exits the effect, and React keeps no cleanup for an effect that threw:
-    // release here before passing the error on, or the instance leaks.
+    // release and dispose here before passing the error on, or the instance leaks.
     try {
-      try {
-        owned.setOption(option, setOptionOpts);
-      } catch (error) {
-        reportEffectError(error, latestRef.current.onError, "ECharts setOption failed:");
-      } finally {
-        lastAppliedRef.current = { option, optsKey: setOptionOptsKey };
-      }
-
-      // showLoading can throw via user-registered custom loading types.
-      try {
-        if (showLoading) {
-          owned.showLoading(loadingOption);
-        }
-      } catch (error) {
-        reportEffectError(error, latestRef.current.onError, "ECharts loading toggle failed:");
-      } finally {
-        lastLoadingRef.current = { showLoading, loadingOption };
-      }
+      if (state.themeKey !== themeKey) switchTheme(state, instance, declared, report);
+      if (!optionIsCurrent(state, declared)) applyOption(state, instance, declared, report);
+      syncLoading(state, instance, showLoading, loadingOption, report);
 
       const bound: BoundEvents = new Map();
-      lastBoundRef.current = bound;
+      state.bound = bound;
       try {
-        bindEvents(owned, onEvents, latestRef, bound);
+        bindEvents(instance, onEvents, latestRef, bound);
       } catch (error) {
-        reportEffectError(error, latestRef.current.onError, "ECharts event bind failed:");
+        report(error, "ECharts event bind failed:");
       }
 
-      try {
-        updateGroup(owned, undefined, group);
-      } catch (error) {
-        reportEffectError(error, latestRef.current.onError, "ECharts group assignment failed:");
-      } finally {
-        // Record even `undefined`: Group Switch dedups against it.
-        lastGroupRef.current = group;
-      }
+      syncGroup(state, instance, group, report, "ECharts group assignment failed:");
     } catch (error) {
       cleanup();
+      try {
+        settleCachedInstance(element, true);
+      } catch (disposeError) {
+        // Surface the original error; the dispose failure is secondary.
+        console.error("ECharts release failed:", disposeError);
+      }
       throw error;
     }
 
-    setLiveInstance(owned);
+    setLiveInstance(instance);
     return cleanup;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- non-structural config is captured at init; the sync effects below apply its changes
-  }, [shouldInit, element, themeKey, renderer, initOptsKey]);
+  }, [shouldInit, element, renderer, initOptsKey, epoch]);
+
+  // =====================================================================
+  // SETTLE
+  //
+  // Passive cleanup runs after the commit's DOM mutations, so by now a real
+  // unmount has detached the container, while one React merely hid is still
+  // in the document. The cache disposes an idle instance in the first case and
+  // keeps it in the second; it does nothing while a hook still holds it.
+  // `attached` is the node the caller's ref currently points at.
+  // =====================================================================
+  // Declared before the settle effect: React runs a component's cleanups in
+  // declaration order, so the flag is already set when that one runs because
+  // the hook is going away (unmount, or passive effects being disconnected).
+  const leavingRef = useRef(false);
+  useEffect(() => {
+    leavingRef.current = false;
+    return () => {
+      leavingRef.current = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!element) return;
+    return () => {
+      // The hook stays, and React attached this very node again before
+      // running this cleanup: a Suspense boundary that had hidden the chart is
+      // showing it again (its passive effects stayed connected, and the
+      // `element` update made while hidden only rendered now). The lifecycle
+      // effect takes the instance back on the next render.
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- the value at cleanup time is the point
+      if (!leavingRef.current && attached.current === element) return;
+      try {
+        settleCachedInstance(element);
+      } catch (error) {
+        reportEffectError(error, latestRef.current.onError, "ECharts release failed:");
+      }
+    };
+  }, [element, attached]);
+
+  // =====================================================================
+  // THEME SYNC
+  //
+  // A layout effect, so the chart changes in the same frame as the page's own
+  // light/dark styling. The instance is kept: `instance` stays the same object,
+  // and events, loading and group membership need no re-application.
+  // =====================================================================
+  useLayoutEffect(() => {
+    const state = stateRef.current;
+    const instance = state.owned;
+    if (!instance || state.themeKey === themeKey) return;
+
+    warnUnknownTheme(theme);
+    switchTheme(state, instance, declared, report);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- themeKey stands in for theme (compared by value); the option is read as of the switch
+  }, [element, themeKey]);
 
   // =====================================================================
   // OPTION SYNC
@@ -308,22 +505,14 @@ export function useChartCore(
   // shallow comparison can't see nested data the caller mutated before cloning
   // the wrapper) or a changed `setOptionOpts` value. An unrelated render thus
   // never overwrites an imperative setOption / clear / appendData; the next
-  // real prop change wins. lastAppliedRef skips the run right after init.
+  // real prop change wins. `state.applied` skips the run right after init.
   // =====================================================================
   useEffect(() => {
-    const instance = ownedRef.current;
-    if (!instance) return;
+    const state = stateRef.current;
+    const instance = state.owned;
+    if (!instance || optionIsCurrent(state, declared)) return;
 
-    const last = lastAppliedRef.current;
-    if (last?.option === option && last.optsKey === setOptionOptsKey) return;
-
-    try {
-      instance.setOption(option, setOptionOpts);
-    } catch (error) {
-      reportEffectError(error, latestRef.current.onError, "ECharts setOption failed:");
-    } finally {
-      lastAppliedRef.current = { option, optsKey: setOptionOptsKey };
-    }
+    applyOption(state, instance, declared, report);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- setOptionOptsKey stands in for setOptionOpts (compared by value)
   }, [element, option, setOptionOptsKey]);
 
@@ -336,18 +525,19 @@ export function useChartCore(
   // `context` — unbinds the old proxies and binds new ones.
   // =====================================================================
   useEffect(() => {
-    const instance = ownedRef.current;
+    const state = stateRef.current;
+    const instance = state.owned;
     if (!instance) return;
 
-    if (bindingsMatch(lastBoundRef.current, onEvents)) return;
+    if (bindingsMatch(state.bound, onEvents)) return;
 
     // off() is bare here (no try/catch): zrender Eventful.off is a filter loop
     // that cannot throw on a real instance, and we don't track failed unbinds
     // for retry. If ECharts ever broke that invariant, the throw surfaces
     // instead of silently leaking an old listener.
-    unbindEvents(instance, lastBoundRef.current);
+    unbindEvents(instance, state.bound);
     const bound: BoundEvents = new Map();
-    lastBoundRef.current = bound;
+    state.bound = bound;
     try {
       bindEvents(instance, onEvents, latestRef, bound);
     } catch (error) {
@@ -356,145 +546,80 @@ export function useChartCore(
   }, [element, onEvents]);
 
   // =====================================================================
-  // LOADING TOGGLE
-  //
-  // showLoading / hideLoading on dynamic changes (init applies the initial
-  // state); shallowEqual dedups inline loadingOption objects.
+  // LOADING TOGGLE — dynamic changes (the lifecycle applies the initial state).
   // =====================================================================
   useEffect(() => {
-    const instance = ownedRef.current;
+    const state = stateRef.current;
+    const instance = state.owned;
     if (!instance) return;
 
-    const last = lastLoadingRef.current;
-    if (last && last.showLoading === showLoading && shallowEqual(last.loadingOption, loadingOption))
-      return;
-
-    try {
-      if (showLoading) {
-        instance.showLoading(loadingOption);
-      } else {
-        instance.hideLoading();
-      }
-    } catch (error) {
-      reportEffectError(error, latestRef.current.onError, "ECharts loading toggle failed:");
-    } finally {
-      lastLoadingRef.current = { showLoading, loadingOption };
-    }
+    syncLoading(state, instance, showLoading, loadingOption, report);
   }, [element, showLoading, loadingOption]);
 
   // =====================================================================
-  // GROUP SWITCH — dynamic group changes (init assigns the initial group).
+  // GROUP SWITCH — dynamic group changes (the lifecycle assigns the initial group).
   // =====================================================================
   useEffect(() => {
-    const instance = ownedRef.current;
+    const state = stateRef.current;
+    const instance = state.owned;
     if (!instance) return;
 
-    const currentGroup = lastGroupRef.current;
-    if (currentGroup === group) return;
-
-    try {
-      updateGroup(instance, currentGroup, group);
-    } catch (error) {
-      reportEffectError(error, latestRef.current.onError, "ECharts group switch failed:");
-    } finally {
-      lastGroupRef.current = group;
-    }
+    syncGroup(state, instance, group, report, "ECharts group switch failed:");
   }, [element, group]);
 
   // =====================================================================
   // IMPERATIVE API
   //
-  // No instance → fallback (undefined / true / false). When the instance
-  // throws: with onError, route the error and return the fallback; without
-  // onError, rethrow. clear() / appendData() drop lastAppliedRef so the next
-  // real prop change re-applies the option.
+  // Only the calls the hook has to see: the ones that change what is on the
+  // chart (so the next declarative update must not assume the last one is
+  // still there), plus dispatchAction / resize. Everything else is on
+  // `instance`.
+  //
+  // No instance → no-op. When the instance throws: with onError, route the
+  // error; without onError, rethrow.
   //
   // useMemo keeps method identities stable, so consumer effects with
   // `[chart.setOption]` deps don't thrash (React Compiler doesn't memoize this
   // hook). Every method reads refs at call time, so there are no deps.
   // =====================================================================
   const api = useMemo(() => {
-    const withInstance = <T>(fn: (instance: ECharts) => T, fallback: T): T => {
-      const instance = ownedRef.current;
-      if (!instance) return fallback;
+    const withInstance = (fn: (instance: ECharts, state: ChartState) => void): void => {
+      const state = stateRef.current;
+      const instance = state.owned;
+      if (!instance) return;
       try {
-        return fn(instance);
+        fn(instance, state);
       } catch (error) {
         routeImperativeError(error, latestRef.current.onError);
-        return fallback;
       }
     };
 
     return {
-      setOption: (newOption: EChartsOption, opts?: SetOptionOpts) =>
-        withInstance((instance) => {
-          const declaredOpts = latestRef.current.setOptionOpts;
-          const finalOpts = { ...declaredOpts, ...opts };
-          instance.setOption(newOption, finalOpts);
-          // Track what's on the instance, so the next real prop change
-          // re-applies the declarative option. Without per-call opts, key the
-          // declared opts exactly as Option Sync does (unset → null, not "{}"),
-          // or its dedup could never match.
-          lastAppliedRef.current = {
-            option: newOption,
-            optsKey: computeStableKey(opts ? finalOpts : declaredOpts),
-          };
-        }, undefined),
+      setOption: (newOption: EChartsCoreOption, opts?: SetOptionOpts) =>
+        withInstance((instance, state) => {
+          // Whatever happens next, the chart no longer shows the declared option.
+          state.signature = null;
+          instance.setOption(newOption, { ...latestRef.current.setOptionOpts, ...opts });
+        }),
 
       dispatchAction: (payload, opt) =>
-        withInstance((instance) => instance.dispatchAction(payload, opt), undefined),
+        withInstance((instance) => instance.dispatchAction(payload, opt)),
 
       clear: () =>
-        withInstance((instance) => {
+        withInstance((instance, state) => {
+          state.signature = null;
           instance.clear();
-          // The instance is blank now, so Option Sync must not skip the next
-          // real prop change (e.g. a prop moving to the object an earlier
-          // imperative setOption recorded).
-          lastAppliedRef.current = null;
-        }, undefined),
+          // Blank now: a plain merge of the next option is exact again.
+          state.signature = undefined;
+        }),
 
-      resize: (opts) => withInstance((instance) => instance.resize(opts), undefined),
+      resize: (opts) => withInstance((instance) => instance.resize(opts)),
 
-      getOption: () => withInstance((instance) => instance.getOption() as EChartsOption, undefined),
-      getWidth: () => withInstance((instance) => instance.getWidth(), undefined),
-      getHeight: () => withInstance((instance) => instance.getHeight(), undefined),
-      getDom: () => withInstance((instance) => instance.getDom(), undefined),
-      // No instance → semantically disposed. Errors still route via withInstance,
-      // falling back to true so consumers don't act on a half-broken instance.
-      isDisposed: () => withInstance((instance) => instance.isDisposed(), true),
-      getDataURL: (opts) => withInstance((instance) => instance.getDataURL(opts), undefined),
-      // ECharts 6.1.0 reads `opts.type` without defaulting `opts` (fixed on its
-      // release branch, apache/echarts#21736), so a no-argument call throws.
-      getConnectedDataURL: (opts) =>
-        withInstance((instance) => instance.getConnectedDataURL(opts ?? {}), undefined),
-      renderToSVGString: (opts) =>
-        withInstance((instance) => instance.renderToSVGString(opts), undefined),
-      getSvgDataURL: () => withInstance((instance) => instance.getSvgDataURL(), undefined),
-      convertToPixel: (finder, value, opt) =>
-        withInstance(
-          (instance) =>
-            (instance.convertToPixel as ConvertWithOpt).call(instance, finder, value, opt),
-          undefined,
-        ),
-      convertToLayout: (finder, value, opt) =>
-        withInstance(
-          (instance) => instance.convertToLayout(finder as EChartsFinder, value, opt),
-          undefined,
-        ),
-      convertFromPixel: (finder, value, opt) =>
-        withInstance(
-          (instance) =>
-            (instance.convertFromPixel as ConvertWithOpt).call(instance, finder, value, opt),
-          undefined,
-        ),
-      containPixel: (finder, value) =>
-        withInstance((instance) => instance.containPixel(finder as EChartsFinder, value), false),
       appendData: (params) =>
-        withInstance((instance) => {
+        withInstance((instance, state) => {
+          state.signature = null;
           instance.appendData(params);
-          // Drifted from `option`, like clear().
-          lastAppliedRef.current = null;
-        }, undefined),
+        }),
     } satisfies Omit<ChartCoreReturn, "instance">;
   }, []);
 

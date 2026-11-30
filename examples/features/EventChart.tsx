@@ -10,7 +10,7 @@ echarts.use([ScatterChart, GridComponent, TitleComponent, TooltipComponent]);
 
 const option: EChartsOption = {
   backgroundColor: "transparent",
-  title: { text: "Click or Hover on Points" },
+  title: { text: "Click or Hover on Points — or Click the Blank Area" },
   tooltip: { trigger: "item" },
   xAxis: { type: "value", name: "Height (cm)" },
   yAxis: { type: "value", name: "Weight (kg)" },
@@ -55,6 +55,11 @@ const EventChart: React.FC = () => {
       mouseover: {
         handler: (params) => setLastEvent(describePointEvent("mouseover", params)),
         query: "series",
+      },
+      // ECharts' own `click` only fires on chart elements. A `zr:` prefix
+      // listens on the zrender instance, which also sees the blank canvas.
+      "zr:click": (event) => {
+        if (!event.target) setLastEvent(`blank area: (${event.offsetX}, ${event.offsetY})`);
       },
     },
   });

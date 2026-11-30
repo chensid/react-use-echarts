@@ -31,6 +31,12 @@ export { useEcharts } from "./hooks/use-echarts";
 export { EChart } from "./components/EChart";
 
 /**
+ * App-wide chart defaults
+ * 应用级图表默认值
+ */
+export { EChartsProvider } from "./components/EChartsProvider";
+
+/**
  * Lazy initialization hook
  * 懒加载初始化 Hook
  */
@@ -48,14 +54,18 @@ export type {
   EChartsEventConfig,
   EChartsEventHandler,
   EChartsEventPayloadMap,
+  ZREventPayloadMap,
   EChartsInitOpts,
   EChartProps,
   EChartHandle,
+  EChartsDefaults,
+  EChartsProviderProps,
+  EChartSSROptions,
+  AutoResizeOptions,
   BuiltinTheme,
   LoadingOption,
-  ChartFinder,
-  ChartLayout,
-  ChartScaleValue,
+  Register,
+  RegisteredOption,
 } from "./types";
 
 /**

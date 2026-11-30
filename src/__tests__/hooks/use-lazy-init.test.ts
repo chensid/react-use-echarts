@@ -210,6 +210,29 @@ describe("useLazyInit", () => {
     });
   });
 
+  it("should forward scrollMargin only when it is set", () => {
+    const element = document.createElement("div");
+
+    const { result, rerender } = renderHook(
+      ({ scrollMargin }: { scrollMargin?: string }) => useLazyInit({ scrollMargin }),
+      { initialProps: { scrollMargin: "200px" } as { scrollMargin?: string } },
+    );
+    act(() => {
+      result.current.ref(element);
+    });
+
+    expect(lastConstructorOptions).toEqual({
+      root: null,
+      rootMargin: "50px",
+      threshold: 0.1,
+      scrollMargin: "200px",
+    });
+
+    // A new margin is a new observer; an unset one leaves the key out.
+    rerender({ scrollMargin: undefined });
+    expect(lastConstructorOptions).toEqual({ root: null, rootMargin: "50px", threshold: 0.1 });
+  });
+
   it("should not recreate observer when threshold is an inline array across rerenders", () => {
     const element = document.createElement("div");
 

@@ -75,6 +75,7 @@ export function useLazyInitForElement(
   const optRoot = isObject ? options.root : null;
   const optRootMargin = isObject ? options.rootMargin : undefined;
   const optThreshold = isObject ? options.threshold : undefined;
+  const optScrollMargin = isObject ? options.scrollMargin : undefined;
 
   // Stable dep for inline number[] threshold (e.g. lazyInit={{ threshold: [0, 0.5, 1] }})
   // so a new array literal each render doesn't recreate the observer.
@@ -100,13 +101,16 @@ export function useLazyInitForElement(
           root: optRoot ?? null,
           rootMargin: optRootMargin ?? "50px",
           threshold: optThreshold ?? 0.1,
+          // Left out when unset: browsers without `scrollMargin` ignore the key
+          // either way, and an explicit `undefined` is not a valid margin string.
+          ...(optScrollMargin === undefined ? null : { scrollMargin: optScrollMargin }),
         },
       );
       observer.observe(element);
     } catch (error) {
       // Type-valid but malformed options make the constructor throw: an
-      // out-of-range/NaN threshold (RangeError), unit-less rootMargin
-      // (SyntaxError) or non-Element root (TypeError). Never let that escape the
+      // out-of-range/NaN threshold (RangeError), unit-less rootMargin or
+      // scrollMargin (SyntaxError) or non-Element root (TypeError). Never let that escape the
       // effect and tear down the React tree: degrade to eager init so the chart
       // still renders, and log (onError isn't plumbed into this hook).
       console.error(
@@ -121,7 +125,7 @@ export function useLazyInitForElement(
       observer.disconnect();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- latched excluded (observer self-disconnects); thresholdDep stabilizes inline number[] in place of optThreshold
-  }, [element, isLazyMode, optRoot, optRootMargin, thresholdDep]);
+  }, [element, isLazyMode, optRoot, optRootMargin, optScrollMargin, thresholdDep]);
 
   // Visible when lazy mode is off (instant init) or the hook has latched.
   return !isLazyMode || latched;

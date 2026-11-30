@@ -9,10 +9,11 @@
 /**
  * Per-object IDs for values that JSON.stringify cannot handle (circular
  * references, BigInt, etc.). Same reference → same ID; distinct references
- * → distinct IDs, so the documented "object changes recreate instance"
- * contract still holds for non-serializable values.
+ * → distinct IDs, so the documented "a changed object is applied" contract
+ * (`initOpts` recreates, a theme switches, `setOptionOpts` re-applies) still
+ * holds for non-serializable values.
  * 对 JSON 无法序列化的值（循环引用、BigInt 等），以引用为粒度分配唯一 ID，
- * 保证「对象变化会重建实例」的文档契约在这些值上仍然成立。
+ * 保证「对象变化即生效」的文档契约在这些值上仍然成立。
  */
 const nonSerializableIds = new WeakMap<object, string>();
 let nonSerializableIdCounter = 0;

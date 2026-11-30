@@ -9,7 +9,6 @@
  * condition, minifiers couldn't prove the early return unconditional.
  */
 
-export const warnedThemeNames = new Set<string>();
 const warnedZeroSizeContainers = new WeakSet<HTMLElement>();
 let warnedMissingRegistration = false;
 
@@ -81,6 +80,5 @@ export function warnMissingRegistration(error: unknown): void {
  * entries go away with their elements.
  */
 export function resetDevWarnings(): void {
-  warnedThemeNames.clear();
   warnedMissingRegistration = false;
 }

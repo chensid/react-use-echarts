@@ -1,54 +1,82 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { getCachedInstance } from "../../utils/instance-cache";
+import type { AutoResizeOptions } from "../../types";
+import { getCachedInstance, getReferenceCount } from "../../utils/instance-cache";
 import { subscribeVisibilityResume } from "../../utils/visibility-coordinator";
 import { reportEffectError } from "../../utils/error";
 
 /**
- * Internal hook: ResizeObserver-based auto-resize with RAF throttle.
- * 内部 hook：基于 ResizeObserver 的自动 resize，使用 RAF 节流。
+ * Internal hook: ResizeObserver-based auto-resize, throttled to one resize per
+ * animation frame (or per `throttle` milliseconds when set).
+ * 内部 hook：基于 ResizeObserver 的自动 resize，默认每帧一次（设置 `throttle` 时为每个间隔一次）。
  */
 export function useResizeObserver(
   element: HTMLElement | null,
-  autoResize: boolean,
+  autoResize: boolean | AutoResizeOptions,
   onError?: (error: unknown) => void,
 ): void {
-  // Latest `onError`, read when a resize fails, so changing it never recreates
+  const enabled = autoResize !== false && autoResize != null;
+  const settings = typeof autoResize === "object" && autoResize !== null ? autoResize : undefined;
+  const throttle = settings?.throttle;
+  // A positive finite number of milliseconds, else the per-frame default.
+  const wait = typeof throttle === "number" && throttle > 0 && throttle < Infinity ? throttle : 0;
+  const onResize = settings?.onResize;
+
+  // Latest callbacks, read when a resize runs, so changing them never recreates
   // the observer (a ref, not `useEffectEvent`: see utils/error.ts).
-  const onErrorRef = useRef(onError);
+  const latestRef = useRef({ onError, onResize });
   useLayoutEffect(() => {
-    onErrorRef.current = onError;
+    latestRef.current.onError = onError;
+    latestRef.current.onResize = onResize;
   });
 
   useEffect(() => {
-    if (!autoResize || !element) return;
+    if (!enabled || !element) return;
 
     let resizeObserver: ResizeObserver | undefined;
     let rafId: number | undefined;
+    let timerId: ReturnType<typeof setTimeout> | undefined;
 
     const cancelPendingResize = (): void => {
-      if (rafId === undefined) return;
-      cancelAnimationFrame(rafId);
-      rafId = undefined;
+      if (rafId !== undefined) {
+        cancelAnimationFrame(rafId);
+        rafId = undefined;
+      }
+      if (timerId !== undefined) {
+        clearTimeout(timerId);
+        timerId = undefined;
+      }
     };
 
-    // An immediate resize supersedes any still-pending frame.
+    // An immediate resize supersedes any still-pending one.
     const safeResize = (): void => {
       cancelPendingResize();
       try {
-        getCachedInstance(element)?.resize();
+        const instance = getCachedInstance(element);
+        // No hook holds it: React is hiding the subtree (a Suspense boundary
+        // that suspended again keeps this effect connected) and the container
+        // has no size to read. The reveal reports a size change of its own.
+        if (!instance || getReferenceCount(element) === 0) return;
+        instance.resize();
+        latestRef.current.onResize?.();
       } catch (error) {
-        reportEffectError(error, onErrorRef.current, "ECharts resize failed:");
+        reportEffectError(error, latestRef.current.onError, "ECharts resize failed:");
       }
     };
 
     try {
       resizeObserver = new ResizeObserver(() => {
+        if (wait) {
+          // Trailing throttle: the first change in an interval arms the timer,
+          // later ones ride along, and the resize reads the final size.
+          timerId ??= setTimeout(safeResize, wait);
+          return;
+        }
         cancelPendingResize();
         rafId = requestAnimationFrame(safeResize);
       });
       resizeObserver.observe(element);
     } catch (error) {
-      reportEffectError(error, onErrorRef.current, "ResizeObserver not available:");
+      reportEffectError(error, latestRef.current.onError, "ResizeObserver not available:");
     }
 
     // Browsers throttle requestAnimationFrame in hidden tabs, so a resize that
@@ -64,5 +92,5 @@ export function useResizeObserver(
       unsubscribeVisibility();
       resizeObserver?.disconnect();
     };
-  }, [element, autoResize]);
+  }, [element, enabled, wait]);
 }

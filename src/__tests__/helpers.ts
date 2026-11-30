@@ -1,8 +1,43 @@
 import { vi } from "vite-plus/test";
 
+/**
+ * The component main types the mocked `ComponentModel.hasClass` knows — what
+ * the update planner (utils/update-plan) asks ECharts about. Spread into every
+ * `vi.mock("echarts/core", …)` factory that reaches the hook:
+ * `vi.mock("echarts/core", async () => ({ ...(await import("../helpers")).echartsCoreMock(), … }))`.
+ */
+const MOCK_COMPONENT_TYPES = new Set([
+  "series",
+  "xAxis",
+  "yAxis",
+  "grid",
+  "legend",
+  "title",
+  "tooltip",
+  "dataZoom",
+  "visualMap",
+  "toolbox",
+  "graphic",
+  "dataset",
+  "timeline",
+]);
+
+export function echartsCoreMock() {
+  return {
+    init: vi.fn(),
+    connect: vi.fn(),
+    disconnect: vi.fn(),
+    registerTheme: vi.fn(),
+    ComponentModel: { hasClass: (type: string) => MOCK_COMPONENT_TYPES.has(type) },
+  };
+}
+
 export function createMockInstance(element?: HTMLElement) {
+  const zr = { on: vi.fn(), off: vi.fn() };
   return {
     setOption: vi.fn(),
+    setTheme: vi.fn(),
+    getZr: vi.fn(() => zr),
     dispose: vi.fn(),
     showLoading: vi.fn(),
     hideLoading: vi.fn(),

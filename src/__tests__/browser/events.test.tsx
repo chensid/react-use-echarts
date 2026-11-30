@@ -51,6 +51,20 @@ function LegendChart({
   return <div ref={chart.ref} style={{ width: "400px", height: "300px" }} />;
 }
 
+function BlankAreaChart({
+  chartRef,
+  onClick,
+  onZrClick,
+}: {
+  chartRef: { current: UseEchartsReturn | null };
+  onClick: (params: unknown) => void;
+  onZrClick: (event: { offsetX: number; offsetY: number; target?: unknown }) => void;
+}) {
+  const chart = useEcharts({ option, onEvents: { click: onClick, "zr:click": onZrClick } });
+  chartRef.current = chart;
+  return <div ref={chart.ref} data-testid="chart" style={{ width: "400px", height: "300px" }} />;
+}
+
 describe("event proxies in real browser", () => {
   it("delivers ECharts events to the latest inline handler", async () => {
     const chartRef: { current: UseEchartsReturn | null } = { current: null };
@@ -82,6 +96,32 @@ describe("event proxies in real browser", () => {
     expect(onLegend).toHaveBeenCalledWith(
       expect.objectContaining({ type: "legendselectchanged", name: "A", selected: { A: false } }),
     );
+    unmount();
+  });
+
+  it("delivers a click on blank canvas through zr:click, where the chart click stays silent", async () => {
+    const chartRef: { current: UseEchartsReturn | null } = { current: null };
+    const onClick = vi.fn();
+    const onZrClick = vi.fn();
+    const { getByTestId, unmount } = render(
+      <BlankAreaChart chartRef={chartRef} onClick={onClick} onZrClick={onZrClick} />,
+    );
+    await waitFor(() => expect(chartRef.current?.instance).toBeDefined());
+
+    // Top-left corner: outside the grid, no chart element under the pointer.
+    const canvas = getByTestId("chart").querySelector("canvas")!;
+    const { left, top } = canvas.getBoundingClientRect();
+    for (const type of ["mousedown", "mouseup", "click"]) {
+      canvas.dispatchEvent(
+        new MouseEvent(type, { bubbles: true, clientX: left + 3, clientY: top + 3 }),
+      );
+    }
+
+    expect(onZrClick).toHaveBeenCalledTimes(1);
+    expect(onZrClick.mock.calls[0]![0]).toMatchObject({ offsetX: 3, offsetY: 3 });
+    expect(onZrClick.mock.calls[0]![0].target).toBeUndefined();
+    expect(onClick).not.toHaveBeenCalled();
+
     unmount();
   });
 });

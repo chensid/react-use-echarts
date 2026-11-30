@@ -60,8 +60,8 @@ function forbidRawProcess(allowed?: string): Plugin {
 // kept, the latter because consumer bundlers rely on them for tree-shaking.
 const stripDocComments = { comments: { legal: true, annotation: true, jsdoc: false } };
 
-// Every library entry starts with "use client" so RSC frameworks treat it as
-// client code. Rolldown only warns that a module-level directive "may not be
+// Every client entry (all but `server`) starts with "use client" so RSC
+// frameworks treat it as client code. Rolldown only warns that a module-level directive "may not be
 // preserved" (`vp pack` prints it for every entry, though each one keeps the
 // directive today), so fail the pack — and with it CI and `prepublishOnly` — if
 // an emitted entry ever loses it.
@@ -125,7 +125,9 @@ export default defineConfig({
       correctness: "error",
     },
     env: { builtin: true },
-    ignorePatterns: ["dist", "site-dist", "coverage"],
+    // `compat/` projects are consumers with their own dependencies, installed
+    // only by their own scripts; each type-checks itself (`tsc --noEmit`).
+    ignorePatterns: ["dist", "site-dist", "coverage", "compat"],
     overrides: [
       {
         files: ["**/*.{ts,tsx}"],
@@ -213,6 +215,34 @@ export default defineConfig({
       outputOptions: stripDocComments,
       define: productionNodeEnv,
       plugins: [requireUseClient, forbidRawProcess()],
+    },
+    {
+      deps: { resolveDepSubpath: false },
+      // React content in the tooltip / data view. Hooks and a component, so it
+      // gets the compiler like the main entry.
+      entry: { portal: "src/portal.tsx" },
+      format: ["esm"],
+      tsconfig: "tsconfig.lib.json",
+      dts: { generator: "tsgo" },
+      platform: "browser",
+      outputOptions: stripDocComments,
+      define: productionNodeEnv,
+      plugins: [packReactCompiler(), requireUseClient, forbidRawProcess()],
+    },
+    {
+      deps: { resolveDepSubpath: false },
+      // Server rendering to static SVG. The one entry without "use client" (so
+      // no `requireUseClient`) and without the React Compiler: `EChartStatic`
+      // must stay a plain function a Server Component can call, and a compiled
+      // one would open with a memo-cache hook.
+      entry: { server: "src/server.ts" },
+      format: ["esm"],
+      tsconfig: "tsconfig.lib.json",
+      dts: { generator: "tsgo" },
+      platform: "neutral",
+      outputOptions: stripDocComments,
+      define: productionNodeEnv,
+      plugins: [forbidRawProcess()],
     },
     {
       deps: { resolveDepSubpath: false },

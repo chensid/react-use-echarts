@@ -8,12 +8,7 @@ import { clearGroups } from "../../utils/connect";
 import type { EChartHandle, EChartProps } from "../../types";
 import { createMockInstance, MockResizeObserver, MockIntersectionObserver } from "../helpers";
 
-vi.mock("echarts/core", () => ({
-  init: vi.fn(),
-  connect: vi.fn(),
-  disconnect: vi.fn(),
-  registerTheme: vi.fn(),
-}));
+vi.mock("echarts/core", async () => (await import("../helpers")).echartsCoreMock());
 
 globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
 globalThis.IntersectionObserver =

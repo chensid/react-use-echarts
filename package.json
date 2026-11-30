@@ -2,7 +2,7 @@
   "name": "react-use-echarts",
   "version": "3.3.8",
   "private": false,
-  "description": "React hooks & component for Apache ECharts — TypeScript, auto-resize, themes, lazy init",
+  "description": "React hooks & component for Apache ECharts — TypeScript, declarative updates, live themes, auto-resize, lazy init, SSR",
   "keywords": [
     "apache-echarts",
     "chart-linkage",
@@ -18,6 +18,8 @@
     "react-component",
     "react-hooks",
     "resize-observer",
+    "server-components",
+    "ssr",
     "themes",
     "typescript",
     "vite-plus"
@@ -34,6 +36,7 @@
   },
   "files": [
     "AGENTS.md",
+    "THIRD-PARTY-NOTICES.md",
     "dist"
   ],
   "type": "module",
@@ -53,6 +56,14 @@
     "./preset-full": {
       "types": "./dist/preset-full.d.ts",
       "default": "./dist/preset-full.js"
+    },
+    "./portal": {
+      "types": "./dist/portal.d.ts",
+      "default": "./dist/portal.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
     }
   },
   "publishConfig": {
@@ -61,6 +72,7 @@
   },
   "scripts": {
     "size": "size-limit",
+    "test:react-19.2": "vp pack && cd compat/react-19.2 && vp install --frozen-lockfile && cd ../.. && vp test run --root compat/react-19.2 && vp exec tsc --noEmit -p compat/react-19.2 && vp exec tsc --noEmit -p compat/react-19.2/types",
     "changeset": "changeset",
     "version": "changeset version && vp fmt CHANGELOG.md",
     "release": "changeset publish",
@@ -106,14 +118,14 @@
     {
       "name": "dist/index.js (gzip, unminified, JSDoc stripped — production build, dev-only warnings removed)",
       "path": "dist/index.js",
-      "limit": "7 KB",
+      "limit": "10 KB",
       "gzip": true,
       "brotli": false
     },
     {
       "name": "dist/development/index.js (gzip, unminified, JSDoc stripped — development build with dev-only warnings)",
       "path": "dist/development/index.js",
-      "limit": "8 KB",
+      "limit": "11 KB",
       "gzip": true,
       "brotli": false
     },
@@ -128,6 +140,20 @@
       "name": "dist/preset-full.js (gzip)",
       "path": "dist/preset-full.js",
       "limit": "0.5 KB",
+      "gzip": true,
+      "brotli": false
+    },
+    {
+      "name": "dist/portal.js (gzip)",
+      "path": "dist/portal.js",
+      "limit": "1 KB",
+      "gzip": true,
+      "brotli": false
+    },
+    {
+      "name": "dist/server.js (gzip)",
+      "path": "dist/server.js",
+      "limit": "1 KB",
       "gzip": true,
       "brotli": false
     }

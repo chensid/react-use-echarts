@@ -72,7 +72,7 @@ const ExportStreamChart: React.FC<{ readonly mode: ThemeMode }> = ({ mode }) => 
   const handleDownload = () => {
     // Match exported PNG bg to current mode — white bg would hide dark-mode light text.
     const backgroundColor = mode === "dark" ? "#0f0f11" : "#ffffff";
-    const url = chartRef.current?.getDataURL({ pixelRatio: 2, backgroundColor });
+    const url = chartRef.current?.instance?.getDataURL({ pixelRatio: 2, backgroundColor });
     if (!url) return;
     const a = document.createElement("a");
     a.href = url;
@@ -115,9 +115,9 @@ const ExportStreamChart: React.FC<{ readonly mode: ThemeMode }> = ({ mode }) => 
   );
 };
 
-// A theme change recreates the ECharts instance, which re-applies baseOption and
-// drops the appended points. Keying the chart by theme remounts it with the
-// instance, so its point counter and trackers reset too — React's way to reset
+// A theme change redraws the chart from baseOption (like `notMerge`), which
+// drops the appended points. Keying the chart by theme remounts it, so its
+// point counter and trackers reset too — React's way to reset
 // all state when a prop changes (react.dev, "Resetting all state when a prop
 // changes"), instead of resyncing them in an effect.
 const ExportStream: React.FC = () => {
