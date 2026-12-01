@@ -7,7 +7,7 @@
  * Smoke-level: width changes are observable on the ECharts instance after a
  * container resize. Does NOT assert exact frame coalescing counts.
  */
-import { describe, it, expect } from "vite-plus/test";
+import { describe, it, expect, vi } from "vite-plus/test";
 import { render, waitFor } from "@testing-library/react";
 import * as echarts from "echarts/core";
 import { LineChart } from "echarts/charts";
@@ -58,7 +58,39 @@ function ResizableChart({
   );
 }
 
+function AnimatedChart({ onResize, onFinished }: { onResize: () => void; onFinished: () => void }) {
+  const chart = useEcharts({
+    // Default animation: the line is revealed over one second.
+    option: {
+      xAxis: { type: "category", data: ["a", "b", "c"] },
+      yAxis: { type: "value" },
+      series: [{ type: "line", data: [1, 2, 3] }],
+    },
+    autoResize: { onResize },
+    onEvents: { finished: onFinished },
+  });
+  return <div ref={chart.ref} style={{ width: "400px", height: "300px" }} />;
+}
+
 describe("resize observer in real browser", () => {
+  it("lets the entry animation run: the observer's first report is not a resize", async () => {
+    const onResize = vi.fn();
+    const onFinished = vi.fn();
+    const { unmount } = render(<AnimatedChart onResize={onResize} onFinished={onFinished} />);
+
+    // An observer reports once right after observe(). ECharts' resize() redraws
+    // without animation, so resizing for that report ends the entry animation
+    // (`finished` then fires within a few frames instead of after a second).
+    await new Promise((r) => setTimeout(r, 400));
+    expect(onResize).not.toHaveBeenCalled();
+    expect(onFinished).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(onFinished).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    expect(onResize).not.toHaveBeenCalled();
+
+    unmount();
+  });
+
   it("auto-resizes the chart when the container width changes", async () => {
     const chartRef: { current: UseEchartsReturn | null } = { current: null };
     const { rerender, unmount } = render(<ResizableChart chartRef={chartRef} width={400} />);

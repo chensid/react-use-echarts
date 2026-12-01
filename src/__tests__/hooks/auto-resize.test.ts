@@ -75,6 +75,35 @@ describe("autoResize options", () => {
     );
   });
 
+  it("leaves the chart alone when its size did not change", () => {
+    const onResize = vi.fn();
+    const { instance, fire } = mount({ autoResize: { onResize } });
+    const zr = instance.getZr();
+    // The container measures what the chart already has, as it does for the
+    // report an observer makes right after observe().
+    zr.resize.mockImplementation(() => {});
+
+    fire();
+    vi.advanceTimersToNextFrame();
+
+    expect(zr.resize).toHaveBeenCalledTimes(1);
+    expect(instance.resize).not.toHaveBeenCalled();
+    expect(onResize).not.toHaveBeenCalled();
+  });
+
+  it("resizes when only the height changed", () => {
+    const onResize = vi.fn();
+    const { instance, fire } = mount({ autoResize: { onResize } });
+    instance.getZr().resize.mockImplementation(() => {});
+    instance.getHeight.mockReturnValueOnce(300).mockReturnValue(320);
+
+    fire();
+    vi.advanceTimersToNextFrame();
+
+    expect(instance.resize).toHaveBeenCalledTimes(1);
+    expect(onResize).toHaveBeenCalledTimes(1);
+  });
+
   it("does not call onResize when the resize threw", () => {
     const onResize = vi.fn();
     const onError = vi.fn();

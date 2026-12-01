@@ -352,7 +352,7 @@ useEcharts({
 
 ### Auto-resize
 
-On by default: a `ResizeObserver` resizes the chart at most once per animation frame, and again when a background tab returns to the foreground. Pass an object to tune it:
+On by default: a `ResizeObserver` resizes the chart when its container changes size, at most once per animation frame, and a background tab catches up when it returns to the foreground. A report that leaves the chart's size as it is does nothing, so the entry animation is not cut short by the observer's first report. Pass an object to tune it:
 
 ```tsx
 useEcharts({

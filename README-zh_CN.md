@@ -352,7 +352,7 @@ useEcharts({
 
 ### 自动 resize
 
-默认开启：`ResizeObserver` 每个动画帧最多 resize 一次，后台标签页回到前台时会再同步一次。传入对象可进一步调整：
+默认开启：容器尺寸变化时由 `ResizeObserver` resize 图表，每个动画帧最多一次；后台标签页回到前台时会补上期间的变化。尺寸没有变化的回调不做任何事，因此 observer 的首次回调不会打断入场动画。传入对象可进一步调整：
 
 ```tsx
 useEcharts({
