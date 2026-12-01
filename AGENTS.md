@@ -34,7 +34,7 @@ All `useEcharts` options as props + native `div` attributes (`id`, `role`, `aria
 - `mergeRefs(...refs)` — compose multiple refs (RefObject, legacy callback ref, or React 19 callback ref returning a cleanup) into one callback ref; `null` / `undefined` entries are skipped, and throws are isolated per-ref so a misbehaving 3rd-party ref can't strand the chart
 - `registerBuiltinThemes()` — from `'react-use-echarts/themes/registry'` (separate entry, ~7KB macarons theme JSON)
 - `registerEchartsFull()` — from `'react-use-echarts/preset-full'`; one-line registrar that calls `echarts.use(...)` with every built-in chart, component, renderer and feature. Call once at app entry.
-- `useLazyInit(options)` → `{ ref, isInView }` — standalone lazy-init hook; enabled mode defaults to `rootMargin: '50px'` and `threshold: 0.1`
+- `useLazyInit(options)` → `{ ref, isInView }` — standalone lazy-init hook; enabled mode defaults to `rootMargin: '50px'` and `threshold: 0`
 
 ## Gotchas
 

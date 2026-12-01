@@ -345,7 +345,7 @@ useEcharts({
 });
 ```
 
-- **Defaults** — omitted observer settings default to `root: null`, `rootMargin: "50px"` and `threshold: 0.1`. The standalone `useLazyInit(options)` export uses the same defaults and returns its own `{ ref, isInView }` callback-ref pair.
+- **Defaults** — omitted observer settings default to `root: null`, `rootMargin: "50px"` and `threshold: 0`: the chart initializes as soon as any part of its container comes within 50px of the viewport. A `threshold` above `0` asks for that share of the container to be visible, which a container much larger than the viewport (or than the scroll area it sits in) can never reach — the chart then never initializes. The standalone `useLazyInit(options)` export uses the same defaults and returns its own `{ ref, isInView }` callback-ref pair.
 - **Supported settings** — the option type is `IntersectionObserverInit`; `root`, `rootMargin`, `threshold` and `scrollMargin` reach the observer (browsers without `scrollMargin` ignore it).
 - **One-shot latch** — "lazy" means "defer until first visible", not "track visibility". Once the element has intersected, the chart stays initialized for the hook's lifetime: replacing the container DOM node or toggling `lazyInit` off and back on does not re-arm observation, and switching `lazyInit` on after an eager init keeps the chart alive (like `<img loading>` changing to `"lazy"` after load). To start deferring again, remount the component.
 - **Invalid settings never break the chart** — an out-of-range `threshold`, a unit-less `rootMargin`, or a `root` that is neither an `Element` nor a `Document` makes the `IntersectionObserver` constructor throw, so the hook logs via `console.error` (not `onError`) and degrades to eager init.

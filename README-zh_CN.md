@@ -345,7 +345,7 @@ useEcharts({
 });
 ```
 
-- **默认值** — 未提供的观察器配置默认使用 `root: null`、`rootMargin: "50px"` 和 `threshold: 0.1`。独立导出的 `useLazyInit(options)` 使用相同默认值，并返回自己的 `{ ref, isInView }` callback-ref 组合。
+- **默认值** — 未提供的观察器配置默认使用 `root: null`、`rootMargin: "50px"` 和 `threshold: 0`：容器任意部分进入视口外扩 50px 的范围即初始化。大于 `0` 的 `threshold` 要求容器自身有相应比例可见，而远大于视口（或其所在滚动区域）的容器永远达不到该比例，图表也就永远不会初始化。独立导出的 `useLazyInit(options)` 使用相同默认值，并返回自己的 `{ ref, isInView }` callback-ref 组合。
 - **支持的配置** — 参数类型为 `IntersectionObserverInit`；`root`、`rootMargin`、`threshold` 和 `scrollMargin` 会转发给观察器（不支持 `scrollMargin` 的浏览器会忽略它）。
 - **一次性锁存** — 「懒」指「首次可见前推迟初始化」，而非持续追踪可见性。一旦元素相交过，图表在该 Hook 的生命周期内保持已初始化：更换容器 DOM 节点或将 `lazyInit` 关闭后再开启都不会重新观察；立即模式初始化后再开启 `lazyInit` 也不会销毁图表（与 `<img loading>` 在加载完成后改为 `"lazy"` 的行为一致）。若需重新进入推迟状态，请重新挂载组件。
 - **非法配置不会导致图表不可用** — 超出范围的 `threshold`、缺少单位的 `rootMargin`、既非 `Element` 也非 `Document` 的 `root` 都会让 `IntersectionObserver` 构造函数抛错，此时 Hook 会通过 `console.error`（而非 `onError`）输出并降级为立即初始化。
