@@ -315,8 +315,9 @@ export interface AutoResizeOptions {
   throttle?: number;
   /**
    * Called after the chart was resized by the observer (or by the foreground
-   * resync). Not called for imperative `resize()` calls.
-   * 图表被自动 resize 之后调用；命令式 `resize()` 不会触发。
+   * resync), which happens only when its size changed. Not called for
+   * imperative `resize()` calls.
+   * 图表被自动 resize 之后调用（仅在尺寸确实变化时发生）；命令式 `resize()` 不会触发。
    */
   onResize?: () => void;
 }

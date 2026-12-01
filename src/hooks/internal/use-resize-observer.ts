@@ -56,6 +56,16 @@ export function useResizeObserver(
         // that suspended again keeps this effect connected) and the container
         // has no size to read. The reveal reports a size change of its own.
         if (!instance || getReferenceCount(element) === 0) return;
+        // ECharts' resize() redraws with animations off, which ends an entry
+        // animation that is still running — and an observer always reports
+        // once right after observe(), with the size the chart was created at.
+        // So zrender measures first (it resolves padding, fractional sizes and
+        // fixed `initOpts` dimensions; a no-op at an unchanged size), and the
+        // chart is only updated when its size really changed.
+        const width = instance.getWidth();
+        const height = instance.getHeight();
+        instance.getZr().resize();
+        if (instance.getWidth() === width && instance.getHeight() === height) return;
         instance.resize();
         latestRef.current.onResize?.();
       } catch (error) {

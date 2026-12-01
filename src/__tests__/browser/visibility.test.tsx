@@ -33,7 +33,7 @@ function VisibilityChart({ chartRef }: { chartRef: { current: UseEchartsReturn |
 }
 
 describe("visibilitychange resync in real browser", () => {
-  it("resizes the chart when the document returns to the foreground", async () => {
+  it("takes the size the container got in the background when the document returns to the foreground", async () => {
     const chartRef: { current: UseEchartsReturn | null } = { current: null };
     const { unmount } = render(<VisibilityChart chartRef={chartRef} />);
     const ownHiddenDescriptor = Object.getOwnPropertyDescriptor(document, "hidden");
@@ -49,10 +49,8 @@ describe("visibilitychange resync in real browser", () => {
       expect(instance).toBeDefined();
       if (!instance) throw new Error("ECharts instance did not initialize");
 
-      // Let the initial ResizeObserver/RAF cycle settle before counting calls
-      // caused specifically by visibilitychange.
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      // Let the observer's initial report, and the frame it queues, pass.
+      await new Promise((resolve) => setTimeout(resolve, 150));
 
       Object.defineProperty(document, "hidden", {
         configurable: true,
@@ -60,16 +58,29 @@ describe("visibilitychange resync in real browser", () => {
       });
 
       const resizeSpy = vi.spyOn(instance, "resize");
+      // A background tab gets no animation frames, so the resize the observer
+      // queues there never runs.
+      const frames = vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 0);
       try {
-        const beforeHidden = resizeSpy.mock.calls.length;
         document.dispatchEvent(new Event("visibilitychange"));
-        expect(resizeSpy).toHaveBeenCalledTimes(beforeHidden);
+        expect(resizeSpy).not.toHaveBeenCalled();
+
+        // The container changes size in the background.
+        instance.getDom().style.width = "500px";
+        await vi.waitFor(() => expect(frames).toHaveBeenCalled());
+        expect(resizeSpy).not.toHaveBeenCalled();
+        expect(instance.getWidth()).toBe(400);
 
         hidden = false;
-        const beforeVisible = resizeSpy.mock.calls.length;
         document.dispatchEvent(new Event("visibilitychange"));
-        expect(resizeSpy).toHaveBeenCalledTimes(beforeVisible + 1);
+        expect(resizeSpy).toHaveBeenCalledTimes(1);
+        expect(instance.getWidth()).toBe(500);
+
+        // Back in the foreground with nothing changed: nothing to resize.
+        document.dispatchEvent(new Event("visibilitychange"));
+        expect(resizeSpy).toHaveBeenCalledTimes(1);
       } finally {
+        frames.mockRestore();
         resizeSpy.mockRestore();
       }
     } finally {

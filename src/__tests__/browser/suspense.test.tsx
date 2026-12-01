@@ -106,7 +106,7 @@ describe("re-suspending Suspense boundary in real browser", () => {
     expect(instance.isDisposed()).toBe(true);
   });
 
-  it("leaves the chart's size alone while hidden and has the right size after the reveal", async () => {
+  it("leaves the chart's size alone while hidden and takes a new size after the reveal", async () => {
     const { instance, show, queryByTestId, getByTestId, unmount } = await mountZoomed();
     await waitFor(() => expect(instance.getWidth()).toBe(400));
     // Let the observer's initial report pass.
@@ -120,10 +120,25 @@ describe("re-suspending Suspense boundary in real browser", () => {
     expect(resizes).toEqual([]);
     expect(instance.getWidth()).toBe(400);
 
+    // Revealed at the size it had: the observer reports, nothing to resize.
     await show(settled("two"));
     await waitFor(() => expect(getByTestId("data").textContent).toBe("two"));
-    await waitFor(() => expect(resizes).toEqual([400]));
+    await new Promise((r) => setTimeout(r, 150));
+    expect(resizes).toEqual([]);
     expect(instance.getWidth()).toBe(400);
+
+    // The container changes size while hidden: the reveal picks it up.
+    await show(pending());
+    await waitFor(() => expect(queryByTestId("fallback")).not.toBeNull());
+    getByTestId("chart").parentElement!.style.width = "500px";
+    await new Promise((r) => setTimeout(r, 150));
+    expect(resizes).toEqual([]);
+    expect(instance.getWidth()).toBe(400);
+
+    await show(settled("three"));
+    await waitFor(() => expect(getByTestId("data").textContent).toBe("three"));
+    await waitFor(() => expect(resizes).toEqual([500]));
+    expect(instance.getWidth()).toBe(500);
     unmount();
   });
 

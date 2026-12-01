@@ -33,7 +33,18 @@ export function echartsCoreMock() {
 }
 
 export function createMockInstance(element?: HTMLElement) {
-  const zr = { on: vi.fn(), off: vi.fn() };
+  // Auto-resize lets zrender measure the container and only updates the chart
+  // when its size changed. Here each measurement finds the container a pixel
+  // wider, so every observer callback is a real resize; a test about an
+  // unchanged size pins it with `getZr().resize.mockImplementation(() => {})`.
+  let width = 400;
+  const zr = {
+    on: vi.fn(),
+    off: vi.fn(),
+    resize: vi.fn(() => {
+      width += 1;
+    }),
+  };
   return {
     setOption: vi.fn(),
     setTheme: vi.fn(),
@@ -50,7 +61,7 @@ export function createMockInstance(element?: HTMLElement) {
     clear: vi.fn(),
     appendData: vi.fn(),
     getOption: vi.fn(() => ({})),
-    getWidth: vi.fn(() => 400),
+    getWidth: vi.fn(() => width),
     getHeight: vi.fn(() => 300),
     getDataURL: vi.fn(() => "data:image/png;base64,mock"),
     getConnectedDataURL: vi.fn(() => "data:image/png;base64,connected-mock"),
