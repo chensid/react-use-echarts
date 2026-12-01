@@ -1,5 +1,12 @@
 # react-use-echarts
 
+## 4.0.1
+
+### Patch Changes
+
+- 427e5fc: Fix `lazyInit` never initializing a chart whose container is much larger than the part of it that can be visible. The default `threshold` was `0.1`, i.e. "10% of the container is visible" — a share that a container more than about ten times the viewport (a tall heatmap, or a wide chart inside a horizontally scrolling box) never reaches, so the chart stayed blank. The default is now `0`, the `IntersectionObserver` default: the chart initializes as soon as any part of its container comes within the `rootMargin` (still `"50px"`) of the viewport. Charts therefore initialize slightly earlier than before; pass `lazyInit: { threshold: 0.1 }` (also on `useLazyInit` and `<EChartsProvider>`) for the previous behavior.
+- 7216220: Fix auto-resize cutting the entry animation short. A `ResizeObserver` reports once right after it starts observing, and the hook answered that report with `instance.resize()`, which ECharts runs with animations off — so with the default `autoResize` a chart jumped to its final state a few frames after it was created. The chart is now resized only when its size really changed: zrender measures the container first, and an unchanged width and height does nothing. The same applies when a background tab returns to the foreground, so `autoResize.onResize` is no longer called for a resync that found the size unchanged.
+
 ## 4.0.0
 
 ### Major Changes
