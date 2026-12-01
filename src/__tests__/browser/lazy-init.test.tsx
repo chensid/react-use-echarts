@@ -8,7 +8,7 @@
  * timing or layout numbers.
  */
 import { describe, it, expect } from "vite-plus/test";
-import { render, act } from "@testing-library/react";
+import { render, act, waitFor } from "@testing-library/react";
 import * as echarts from "echarts/core";
 import { LineChart } from "echarts/charts";
 import { GridComponent } from "echarts/components";
@@ -40,7 +40,33 @@ function LazyChart({ chartRef }: { chartRef: { current: UseEchartsReturn | null 
   );
 }
 
+function OversizedLazyChart({ chartRef }: { chartRef: { current: UseEchartsReturn | null } }) {
+  const chart = useEcharts({
+    option: {
+      xAxis: { type: "category", data: ["a", "b", "c"] },
+      yAxis: { type: "value" },
+      series: [{ type: "line", data: [1, 2, 3] }],
+    },
+    lazyInit: true,
+  });
+  chartRef.current = chart;
+
+  // Twelve viewports tall: never more than about a twelfth of it is visible.
+  return <div ref={chart.ref} style={{ width: "400px", height: "1200vh" }} />;
+}
+
 describe("lazy init in real browser", () => {
+  it("initializes a container far larger than the viewport once it is in view", async () => {
+    const chartRef: { current: UseEchartsReturn | null } = { current: null };
+    const { unmount } = render(<OversizedLazyChart chartRef={chartRef} />);
+
+    // In view from the start, but showing under a tenth of itself: a default
+    // that waited for a share of the container would wait forever.
+    await waitFor(() => expect(chartRef.current?.instance).toBeDefined());
+
+    unmount();
+  });
+
   it("creates the ECharts instance only after the container scrolls into view", async () => {
     const chartRef: { current: UseEchartsReturn | null } = { current: null };
     const { getByTestId, unmount } = render(<LazyChart chartRef={chartRef} />);

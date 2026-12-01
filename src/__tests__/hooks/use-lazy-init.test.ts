@@ -190,7 +190,7 @@ describe("useLazyInit", () => {
     expect(lastConstructorOptions).toEqual({
       root: null,
       rootMargin: "50px",
-      threshold: 0.1,
+      threshold: 0,
     });
   });
 
@@ -224,13 +224,13 @@ describe("useLazyInit", () => {
     expect(lastConstructorOptions).toEqual({
       root: null,
       rootMargin: "50px",
-      threshold: 0.1,
+      threshold: 0,
       scrollMargin: "200px",
     });
 
     // A new margin is a new observer; an unset one leaves the key out.
     rerender({ scrollMargin: undefined });
-    expect(lastConstructorOptions).toEqual({ root: null, rootMargin: "50px", threshold: 0.1 });
+    expect(lastConstructorOptions).toEqual({ root: null, rootMargin: "50px", threshold: 0 });
   });
 
   it("should not recreate observer when threshold is an inline array across rerenders", () => {

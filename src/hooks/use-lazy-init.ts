@@ -100,7 +100,11 @@ export function useLazyInitForElement(
         {
           root: optRoot ?? null,
           rootMargin: optRootMargin ?? "50px",
-          threshold: optThreshold ?? 0.1,
+          // Any overlap with the (margin-extended) root. A ratio above 0 can
+          // be out of reach: a container many times the size of what is
+          // visible of it never shows that share of itself, and would never
+          // initialize.
+          threshold: optThreshold ?? 0,
           // Left out when unset: browsers without `scrollMargin` ignore the key
           // either way, and an explicit `undefined` is not a valid margin string.
           ...(optScrollMargin === undefined ? null : { scrollMargin: optScrollMargin }),
