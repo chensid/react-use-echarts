@@ -1647,11 +1647,8 @@ describe("useEcharts", () => {
       (echarts.init as ReturnType<typeof vi.fn>).mockReturnValue(mockInstance);
 
       const { result, rerender } = renderHook(
-        ({ tick }) => {
-          // `tick` is unrelated to the chart — just forces a rerender.
-          void tick;
-          return useEcharts({ option: baseOption });
-        },
+        // `tick` is unrelated to the chart — just forces a rerender.
+        (_props: { tick: number }) => useEcharts({ option: baseOption }),
         {
           initialProps: { tick: 0 },
         },

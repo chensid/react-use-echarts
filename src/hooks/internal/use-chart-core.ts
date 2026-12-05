@@ -364,6 +364,7 @@ export function useChartCore(
       try {
         // ECharts owns the container: drop a server-rendered placeholder. The
         // canvas painter clears the container itself, the SVG painter appends.
+        // oxlint-disable-next-line react/immutability -- `element` is the live container node, not React data: clearing it is this effect's DOM write
         if (element.firstChild) element.textContent = "";
         instance = echarts.init(element, resolveTheme(theme), {
           renderer,
@@ -438,6 +439,7 @@ export function useChartCore(
       throw error;
     }
 
+    // oxlint-disable-next-line react/set-state-in-effect -- publishes the instance this effect just acquired from ECharts (the external system)
     setLiveInstance(instance);
     return cleanup;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- non-structural config is captured at init; the sync effects below apply its changes
