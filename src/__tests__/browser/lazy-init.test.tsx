@@ -74,7 +74,6 @@ describe("lazy init in real browser", () => {
     // Before scroll: container is well below the viewport — no instance yet.
     expect(chartRef.current?.instance).toBeUndefined();
 
-    const host = getByTestId("scroll-host");
     const chartEl = getByTestId("chart");
 
     // Scroll the chart into view. IntersectionObserver fires asynchronously,
@@ -97,6 +96,5 @@ describe("lazy init in real browser", () => {
     expect(chartRef.current?.instance?.getDom()).toBe(chartEl);
 
     unmount();
-    void host;
   });
 });

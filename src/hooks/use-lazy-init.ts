@@ -121,6 +121,7 @@ export function useLazyInitForElement(
         "useLazyInit: invalid IntersectionObserver options; falling back to eager init.",
         error,
       );
+      // oxlint-disable-next-line react/set-state-in-effect -- only known once the observer constructor (the external system) has thrown
       setLatched(true);
       return;
     }
