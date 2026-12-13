@@ -88,7 +88,7 @@
     "@shikijs/themes": "^4.6.1",
     "@size-limit/file": "^14.3.0",
     "@testing-library/react": "^16.3.3",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
