@@ -79,8 +79,8 @@ On adoption, re-verify memo caches, tests, and package output before removing th
 Releases are driven by [changesets](https://github.com/changesets/changesets):
 
 1. PRs include a `.changeset/*.md` file describing the change.
-2. Pushes to `main` run `ci.yml`; a successful push-triggered run starts `release.yml`, which keeps an open release PR (titled `chore: release`, from `changeset-release/main`) or publishes a merged version bump via npm OIDC.
-3. The release job continues only when `main`'s HEAD is the commit CI tested. If `main` has moved on, it skips and the newer push's CI run triggers the release, so an untested commit is never versioned or published.
+2. Pushes to `main` run `ci.yml`; a successful push-triggered run starts `release.yml`, which keeps an open release PR (titled `chore: release`, from `changeset-release/main`) or publishes a merged version bump via npm OIDC. Its `select-mode` job picks one of the two: `version` updates the release PR; `pack` builds the tarball and `publish` publishes it. Only `publish` holds `id-token: write`.
+3. The release continues only when `main`'s HEAD is the commit CI tested, and every job checks out that commit. If `main` has moved on, it skips and the newer push's CI run triggers the release, so an untested commit is never versioned or published.
 
 Hotfixes follow the same flow. `changeset version` output (CHANGELOG / version bumps) belongs only in the auto-generated release PR, never in feature PRs.
 

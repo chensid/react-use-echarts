@@ -1,5 +1,14 @@
 # Keep publishing in this workflow file: npm trusted publishing binds the OIDC
 # identity to `.github/workflows/release.yml`.
+#
+# One job per step, so that only `publish` can request the OIDC token npm
+# accepts (https://changesets.dev/guide/automating#trusted-publishing):
+#
+#   select-mode ─┬─ version          changesets pending → open / update the release PR
+#                └─ pack ─ publish   version not on npm → build, then publish that tarball
+#
+# Every job checks out the commit CI tested, without a dependency cache: a
+# poisoned cache entry could end up in the package.
 name: Release
 
 on:
@@ -12,31 +21,36 @@ concurrency:
   group: release-main
   cancel-in-progress: false
 
+# Each job states what it needs.
+permissions: {}
+
 jobs:
-  release:
-    # Publish only after a successful push-triggered CI run on the canonical repo.
+  select-mode:
+    # Release only after a successful push-triggered CI run on the canonical repo.
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.repository == 'chensid/react-use-echarts'
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      pull-requests: write
-      id-token: write # Required for npm OIDC trusted publishing
-    env:
-      NPM_CONFIG_PROVENANCE: "true"
+      contents: read
+    outputs:
+      # `version`, `publish` or `none`; empty when `main` has moved on, which
+      # skips every other job.
+      mode: ${{ steps.mode.outputs.mode }}
+      publish-plan-artifact-id: ${{ steps.mode.outputs.publish-plan-artifact-id }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
           ref: main
-          fetch-depth: 0
+          persist-credentials: false
 
-      # Changesets needs the `main` branch checked out, but `main` can move past
-      # the commit the triggering CI run tested. Release only that tested commit:
-      # when `main` has moved on, the newer push's own CI run releases it once it
-      # passes, so nothing untested is versioned or published.
+      # `main` can move past the commit the triggering CI run tested. Release
+      # only that tested commit: when `main` has moved on, the newer push's own
+      # CI run releases it once it passes, so nothing untested is versioned or
+      # published. The jobs below check out the tested commit itself, so a push
+      # that lands while they run does not change what they release.
       - name: Require the CI-tested commit
         id: tested
         env:
@@ -55,8 +69,6 @@ jobs:
         uses: voidzero-dev/setup-vp@v1.22.1
         with:
           node-version: "24"
-          # No dependency cache in the job that publishes: a poisoned cache entry
-          # could end up in the package (npm's trusted-publishing guidance).
           cache: false
           run-install: false # Install once below with the lockfile frozen.
 
@@ -64,18 +76,112 @@ jobs:
         if: steps.tested.outputs.match == 'true'
         run: vp install --frozen-lockfile
 
-      - name: Create release PR or publish
+      - name: Select mode
+        id: mode
         if: steps.tested.outputs.match == 'true'
-        uses: changesets/action@v2
+        uses: changesets/action/select-mode@v2
+
+  version:
+    needs: select-mode
+    if: needs.select-mode.outputs.mode == 'version'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # Push the release branch
+      pull-requests: write # Open or update the release PR
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
         with:
-          # `vp run <script>` dispatches to package.json scripts:
-          # version → `changeset version` (bumps + writes CHANGELOG), then
-          #   `vp fmt CHANGELOG.md`: the changelog generator indents every line
-          #   of a multi-paragraph changeset, blank lines included, and the
-          #   whitespace-only lines it writes fail CI's format check
-          # release → `changeset publish`; prepublishOnly packs once before npm publish
-          version-script: vp run version
-          publish-script: vp run release
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0 # The changelog names the commit that added each changeset.
+          persist-credentials: false
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@v1.22.1
+        with:
+          node-version: "24"
+          cache: false
+          run-install: false # Install once below with the lockfile frozen.
+
+      - name: Install dependencies
+        run: vp install --frozen-lockfile
+
+      - name: Create or update the release PR
+        uses: changesets/action/version@v2
+        with:
+          # package.json `version`: `changeset version` (bumps + writes
+          # CHANGELOG), then `vp fmt CHANGELOG.md`: the changelog generator
+          # indents every line of a multi-paragraph changeset, blank lines
+          # included, and the whitespace-only lines it writes fail CI's format check
+          script: vp run version
           commit-message: "chore: release"
           pr-title: "chore: release"
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+  pack:
+    needs: select-mode
+    if: needs.select-mode.outputs.mode == 'publish'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      pack-dir-artifact-id: ${{ steps.pack.outputs.pack-dir-artifact-id }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@v1.22.1
+        with:
+          node-version: "24"
+          cache: false
+          run-install: false # Install once below with the lockfile frozen.
+
+      - name: Install dependencies
+        run: vp install --frozen-lockfile
+
+      # Not optional: `changeset pack` does not run `prepublishOnly`, and
+      # without `dist/` it packs a package with no code and still succeeds.
+      - name: Build library
+        run: vp pack
+
+      - name: Pack the tarball
+        id: pack
+        uses: changesets/action/pack@v2
+        with:
+          publish-plan-artifact-id: ${{ needs.select-mode.outputs.publish-plan-artifact-id }}
+
+  publish:
+    needs: pack
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # Create the git tag and the GitHub release
+      id-token: write # npm OIDC trusted publishing; no other job gets this
+    env:
+      NPM_CONFIG_PROVENANCE: "true"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@v1.22.1
+        with:
+          node-version: "24"
+          cache: false
+          run-install: false # Install once below with the lockfile frozen.
+
+      # For the Changesets CLI; nothing is built here.
+      - name: Install dependencies
+        run: vp install --frozen-lockfile
+
+      # Publishes the tarball from `pack`. Do not add `script`: it replaces that
+      # with a command that rebuilds and publishes from this job.
+      - name: Publish to npm
+        uses: changesets/action/publish@v2
+        with:
+          pack-dir-artifact-id: ${{ needs.pack.outputs.pack-dir-artifact-id }}

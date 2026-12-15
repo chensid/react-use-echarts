@@ -75,7 +75,6 @@
     "test:react-19.2": "vp pack && cd compat/react-19.2 && vp install --frozen-lockfile && cd ../.. && vp test run --root compat/react-19.2 && vp exec tsc --noEmit -p compat/react-19.2 && vp exec tsc --noEmit -p compat/react-19.2/types",
     "changeset": "changeset",
     "version": "changeset version && vp fmt CHANGELOG.md",
-    "release": "changeset publish",
     "prepublishOnly": "vp pack",
     "prepare": "vp config"
   },
