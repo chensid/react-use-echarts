@@ -55,7 +55,9 @@ jobs:
         uses: voidzero-dev/setup-vp@v1.22.1
         with:
           node-version: "24"
-          cache: true
+          # No dependency cache in the job that publishes: a poisoned cache entry
+          # could end up in the package (npm's trusted-publishing guidance).
+          cache: false
           run-install: false # Install once below with the lockfile frozen.
 
       - name: Install dependencies

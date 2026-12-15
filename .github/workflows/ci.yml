@@ -12,6 +12,9 @@ on:
   # CONTRIBUTING.md, "Releasing".
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     name: test (${{ matrix.node }})
