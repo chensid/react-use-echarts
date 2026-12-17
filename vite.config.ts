@@ -187,10 +187,12 @@ export default defineConfig({
       deps: { resolveDepSubpath: false },
       entry: "src/index.ts",
       format: ["esm"],
-      // TypeScript 7's native declaration compiler consumes a single project
-      // config, so pack must target the leaf library project, not the solution root.
+      // Declarations come from the leaf library project, not the solution root,
+      // and from the tsrs that Vite+ bundles. The generator has to be named:
+      // with `typescript` installed the default is `tsgo`, which is deprecated
+      // on TypeScript 7.0.
       tsconfig: "tsconfig.lib.json",
-      dts: { generator: "tsgo" },
+      dts: { generator: "tsrs" },
       publint: true,
       // Also tsdown 0.23's default, kept explicit for the same reason: a bare
       // `attw: true` would then get the pre-0.23 `strict` profile, whose
@@ -206,7 +208,7 @@ export default defineConfig({
       entry: { "themes/registry": "src/themes/registry.ts" },
       format: ["esm"],
       tsconfig: "tsconfig.lib.json",
-      dts: { generator: "tsgo" },
+      dts: { generator: "tsrs" },
       platform: "browser",
       outputOptions: stripDocComments,
       define: productionNodeEnv,
@@ -218,7 +220,7 @@ export default defineConfig({
       entry: { "preset-full": "src/preset-full.ts" },
       format: ["esm"],
       tsconfig: "tsconfig.lib.json",
-      dts: { generator: "tsgo" },
+      dts: { generator: "tsrs" },
       platform: "browser",
       outputOptions: stripDocComments,
       define: productionNodeEnv,
@@ -231,7 +233,7 @@ export default defineConfig({
       entry: { portal: "src/portal.tsx" },
       format: ["esm"],
       tsconfig: "tsconfig.lib.json",
-      dts: { generator: "tsgo" },
+      dts: { generator: "tsrs" },
       platform: "browser",
       outputOptions: stripDocComments,
       define: productionNodeEnv,
@@ -246,7 +248,7 @@ export default defineConfig({
       entry: { server: "src/server.ts" },
       format: ["esm"],
       tsconfig: "tsconfig.lib.json",
-      dts: { generator: "tsgo" },
+      dts: { generator: "tsrs" },
       platform: "neutral",
       outputOptions: stripDocComments,
       define: productionNodeEnv,
