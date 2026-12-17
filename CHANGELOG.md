@@ -1,5 +1,11 @@
 # react-use-echarts
 
+## 4.0.3
+
+### Patch Changes
+
+- e4535ce: Maintenance release, built with the updated toolchain and published through the reworked release workflow. No API, type or runtime behavior change: the built files are identical to 4.0.2.
+
 ## 4.0.2
 
 ### Patch Changes
