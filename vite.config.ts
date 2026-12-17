@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { defineConfig, type Plugin } from "vite-plus";
+import { defineConfig, lazyPlugins, type Plugin } from "vite-plus";
 import babel from "@rolldown/plugin-babel";
 import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 // Playwright browser provider (the @vitest/browser-playwright peer), pinned to
@@ -121,8 +121,13 @@ export default defineConfig({
   },
   lint: {
     plugins: ["oxc", "typescript", "unicorn", "react", "promise", "import"],
+    jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
     categories: {
       correctness: "error",
+    },
+    rules: {
+      // Tests import from `vite-plus/test`, not `vitest` (see CLAUDE.md).
+      "vite-plus/prefer-vite-plus-imports": "error",
     },
     env: { builtin: true },
     // `compat/` projects are consumers with their own dependencies, installed
@@ -133,6 +138,8 @@ export default defineConfig({
         files: ["**/*.{ts,tsx}"],
         rules: {
           "@typescript-eslint/triple-slash-reference": "off",
+          // Not part of `correctness`, so it has to be named to run at all.
+          "react/rules-of-hooks": "error",
           "react-hooks/exhaustive-deps": "warn",
           "react/only-export-components": ["error", { allowConstantExport: true }],
           // Regression guards: promise misuse and ESM import cycles /
@@ -169,7 +176,8 @@ export default defineConfig({
   staged: {
     "*": "vp check --fix",
   },
-  plugins: [react(), reactCompiler()],
+  // Skipped by commands that only read settings from this file (lint, fmt, …).
+  plugins: lazyPlugins(() => [react(), reactCompiler()]),
   pack: [
     {
       // tsdown 0.23's default: keep external subpath imports (`echarts/core`)
