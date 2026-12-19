@@ -103,7 +103,7 @@
     "react-router": "^8.5.5",
     "shiki": "^4.6.1",
     "size-limit": "^14.3.0",
-    "typescript": "~7.0.2",
+    "typescript": "~7.1.2",
     "vite": "catalog:",
     "vite-plus": "catalog:",
     "vitest": "catalog:"

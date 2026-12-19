@@ -189,8 +189,8 @@ export default defineConfig({
       format: ["esm"],
       // Declarations come from the leaf library project, not the solution root,
       // and from the tsrs that Vite+ bundles. The generator has to be named:
-      // with `typescript` installed the default is `tsgo`, which is deprecated
-      // on TypeScript 7.0.
+      // tsrs is never selected automatically, and with `typescript` installed
+      // the default is `tsgo`.
       tsconfig: "tsconfig.lib.json",
       dts: { generator: "tsrs" },
       publint: true,
