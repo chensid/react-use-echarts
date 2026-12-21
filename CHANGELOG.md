@@ -1,5 +1,11 @@
 # react-use-echarts
 
+## 4.0.5
+
+### Patch Changes
+
+- 0a5f6b7: Fix the development hint for unregistered ECharts modules, which never appeared with a development build of ECharts. The hint tells you to call `registerEchartsFull()` or `echarts.use([...])`, but it only recognized the `… is not a constructor` error of ECharts' production build. It now also recognizes the development one, `Renderer 'undefined' is not imported`. Production builds are unchanged.
+
 ## 4.0.4
 
 ### Patch Changes
