@@ -246,6 +246,36 @@ function syncGroup(
   }
 }
 
+/**
+ * Bind `onEvents` through per-event proxies (see ./event-utils). The proxies
+ * read the handler at call time, so only a structural change — event names, a
+ * `query` (shallow), or a `context` — unbinds the old ones and binds new ones.
+ */
+function syncEvents(
+  state: ChartState,
+  instance: ECharts,
+  onEvents: EChartsEvents | undefined,
+  latest: { readonly current: ImperativeLatest },
+  report: Report,
+) {
+  if (bindingsMatch(state.bound, onEvents)) return;
+
+  // off() is bare here (no try/catch): zrender Eventful.off is a filter loop
+  // that cannot throw on a real instance, and we don't track failed unbinds
+  // for retry. If ECharts ever broke that invariant, the throw surfaces
+  // instead of silently leaking an old listener.
+  unbindEvents(instance, state.bound);
+  // Recorded before binding: bindEvents fills it as it goes, so whatever was
+  // attempted can still be unbound if `on()` throws.
+  const bound: BoundEvents = new Map();
+  state.bound = bound;
+  try {
+    bindEvents(instance, onEvents, latest, bound);
+  } catch (error) {
+    report(error, "ECharts event bind failed:");
+  }
+}
+
 // --- Hook ---
 
 /**
@@ -418,15 +448,9 @@ export function useChartCore(
       if (state.themeKey !== themeKey) switchTheme(state, instance, declared, report);
       if (!optionIsCurrent(state, declared)) applyOption(state, instance, declared, report);
       syncLoading(state, instance, showLoading, loadingOption, report);
-
-      const bound: BoundEvents = new Map();
-      state.bound = bound;
-      try {
-        bindEvents(instance, onEvents, latestRef, bound);
-      } catch (error) {
-        report(error, "ECharts event bind failed:");
-      }
-
+      // Nothing is bound at this point (a first run, or the cleanup unbound
+      // it), so this binds the whole set.
+      syncEvents(state, instance, onEvents, latestRef, report);
       syncGroup(state, instance, group, report, "ECharts group assignment failed:");
     } catch (error) {
       cleanup();
@@ -478,7 +502,7 @@ export function useChartCore(
       try {
         settleCachedInstance(element);
       } catch (error) {
-        reportEffectError(error, latestRef.current.onError, "ECharts release failed:");
+        report(error, "ECharts release failed:");
       }
     };
   }, [element, attached]);
@@ -522,29 +546,16 @@ export function useChartCore(
   // EVENT REBINDING
   //
   // Handlers are reached through per-event proxies that read the latest
-  // `onEvents` at call time, so a changed handler reference needs no work.
-  // Only a structural change — event names, a `query` (shallow), or a
-  // `context` — unbinds the old proxies and binds new ones.
+  // `onEvents` at call time, so a changed handler reference needs no work:
+  // `syncEvents` rebinds only on a structural change (the lifecycle binds the
+  // initial set).
   // =====================================================================
   useEffect(() => {
     const state = stateRef.current;
     const instance = state.owned;
     if (!instance) return;
 
-    if (bindingsMatch(state.bound, onEvents)) return;
-
-    // off() is bare here (no try/catch): zrender Eventful.off is a filter loop
-    // that cannot throw on a real instance, and we don't track failed unbinds
-    // for retry. If ECharts ever broke that invariant, the throw surfaces
-    // instead of silently leaking an old listener.
-    unbindEvents(instance, state.bound);
-    const bound: BoundEvents = new Map();
-    state.bound = bound;
-    try {
-      bindEvents(instance, onEvents, latestRef, bound);
-    } catch (error) {
-      reportEffectError(error, latestRef.current.onError, "ECharts event bind failed:");
-    }
+    syncEvents(state, instance, onEvents, latestRef, report);
   }, [element, onEvents]);
 
   // =====================================================================
