@@ -2912,6 +2912,8 @@ describe("useEcharts", () => {
       errorSpy.mockRestore();
     });
 
+    // The text a production build of ECharts throws; the development one is
+    // covered against the real ECharts in utils/missing-registration.test.tsx.
     it("should hint about missing registration when init fails with 'not a constructor' in dev", () => {
       const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
       // Silence the init failure the hook logs via console.error.
