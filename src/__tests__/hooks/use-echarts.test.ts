@@ -1636,9 +1636,9 @@ describe("useEcharts", () => {
 
   describe("method identity stability", () => {
     // useChartCore wraps its imperative API in useMemo(…, []), and useEcharts
-    // merges it with `ref` in a useMemo of its own (neither hook is
-    // compiler-cached). The net effect is that consumers can place `setOption`
-    // (and friends) into effect dependency arrays without thrashing — for example,
+    // merges it with `ref` in a useMemo of its own. The net effect is that
+    // consumers can place `setOption` (and friends) into effect dependency
+    // arrays without thrashing — for example,
     // `useEffect(() => { setInterval(setOption, …) }, [running, setOption])`
     // must not recreate the interval on every parent render.
     it("keeps imperative method identities stable across unrelated rerenders", () => {
