@@ -9,7 +9,7 @@ The design and the reasons for it are in the source comments. Read the ones for 
 - **Sync steps** — an effect in `useChartCore` that applies a prop calls the same module-level step as the lifecycle effect (`applyOption`, `switchTheme`, `syncLoading`, `syncEvents`, `syncGroup`). Each step dedups against `ChartState` and records its attempt even when it fails, so a call known to fail is not repeated.
 - **Values read at call time** come from a ref synced in a layout effect (`latestRef`). Don't use `useEffectEvent`: on React 19.2, the minimum peer, its callback goes stale inside `memo()` / `forwardRef` components (`utils/error.ts`).
 - **Errors** — effects report through `reportEffectError`, imperative methods through `routeImperativeError`. Guard `off` and `dispose` on cleanup paths, where a throw would disrupt React's commit. `off()` in `syncEvents` is bare on purpose; its comment says why.
-- **Memoization** — React Compiler skips `useChartCore` (its `exhaustive-deps` suppressions) and `<EChart>` (`"use no memo"`), so whatever needs a stable identity there is memoized by hand. It does compile `useEcharts`; keep that hook's final `useMemo` anyway, because consumers put the returned object in dependency arrays.
+- **Memoization** — `useChartCore`, `useLazyInitForElement`, `useResizeObserver` and `<EChart>` opt out of React Compiler with `"use no memo"`, so whatever needs a stable identity there is memoized by hand. An `exhaustive-deps` suppression alone does not opt a function out: the native compiler ignores it by default. React Compiler does compile `useEcharts`; keep that hook's final `useMemo` anyway, because consumers put the returned object in dependency arrays.
 
 ## Checks
 

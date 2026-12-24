@@ -1,7 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig, lazyPlugins, type Plugin } from "vite-plus";
-import babel from "@rolldown/plugin-babel";
-import react, { reactCompilerPreset } from "@vitejs/plugin-react";
+import react from "@vitejs/plugin-react";
 // Playwright browser provider (the @vitest/browser-playwright peer), pinned to
 // the Vite+-bundled Vitest so the browser runner and Vitest core stay aligned.
 import { playwright } from "vite-plus/test/browser-playwright";
@@ -81,23 +80,24 @@ const requireUseClient: Plugin = {
   },
 };
 
-// React Compiler via Babel, shared by the dev/build plugins and the pack entries
-// that contain React code. Asserted to Vite+'s own `Plugin`: @rolldown/plugin-babel
-// types its result against the standalone `rolldown` peer, and comparing that
-// recursive `Plugin` type with Vite+'s bundled copy overflows TypeScript (TS2321,
-// then TS2322 against `TsdownPluginOption`; cf. voidzero-dev/vite-plus#2269).
-// Drop the assertion once both resolve to one rolldown copy.
-const reactCompiler = (options?: Parameters<typeof reactCompilerPreset>[0]) =>
-  babel({ presets: [reactCompilerPreset(options)] }) as Promise<Plugin>;
-
-// The published builds compile without the compiler's HMR cache reset. Left at
-// its default the compiler decides from NODE_ENV at build time, and `vp pack`
-// runs as "development", so every compiled function shipped a source-hash check
-// (`if ($[0] !== "<sha256>")`) and a spare cache slot. That check only matters
-// while a dev server hot-swaps the file being edited, which `vp dev` still gets
-// from the default; a published file never changes under a running app.
+// React Compiler for the pack entries with client React code: plugin-react's
+// native Oxc compiler (`oxc-transform-react`). Two settings differ from the
+// top-level `plugins`:
+//
+// - `.d.ts` files are excluded (`exclude` replaces the plugin's default, so
+//   `node_modules` is repeated). Without it the pack succeeds and publint/attw
+//   pass, but `dist/index.d.ts` is emitted as an empty `export {}`.
+// - No HMR cache reset. Left at its default the compiler decides from NODE_ENV
+//   at build time, and `vp pack` runs as "development", so every compiled
+//   function would ship a source-hash check (`if ($[0] !== "<sha256>")`) and a
+//   spare cache slot. That check only matters while a dev server hot-swaps the
+//   file being edited, which `vp dev` still gets from the default; a published
+//   file never changes under a running app.
 const packReactCompiler = () =>
-  reactCompiler({ environment: { enableResetCacheOnSourceFileChanges: false } });
+  react({
+    exclude: [/\/node_modules\//, /\.d\.[cm]?ts$/],
+    compiler: { environment: { enableResetCacheOnSourceFileChanges: false } },
+  });
 
 // The examples import the library by its published name, so the source shown in
 // the Code tab and on GitHub is the code a consumer writes. Resolve that name to
@@ -177,7 +177,7 @@ export default defineConfig({
     "*": "vp check --fix",
   },
   // Skipped by commands that only read settings from this file (lint, fmt, …).
-  plugins: lazyPlugins(() => [react(), reactCompiler()]),
+  plugins: lazyPlugins(() => [react({ compiler: true })]),
   pack: [
     {
       // tsdown 0.23's default: keep external subpath imports (`echarts/core`)

@@ -295,6 +295,10 @@ export function useChartCore(
   epoch: number | undefined,
   attached: { readonly current: HTMLElement | null },
 ): ChartCoreReturn {
+  // Opted out explicitly: the effects below leave out deps on purpose, and the
+  // native compiler, unlike the Babel one, does not skip a function because of
+  // its `exhaustive-deps` suppressions.
+  "use no memo";
   const {
     option,
     theme,
@@ -338,9 +342,8 @@ export function useChartCore(
   // Reactive instance for consumers' `useEffect([instance])`.
   const [liveInstance, setLiveInstance] = useState<ECharts | undefined>(undefined);
 
-  // Memoized by hand: React Compiler skips this hook (it bails on the
-  // eslint-disabled effect deps below), so object theme / initOpts would
-  // otherwise be re-stringified every render.
+  // Memoized by hand: this hook opts out of React Compiler ("use no memo"), so
+  // object theme / initOpts would otherwise be re-stringified every render.
   const themeKey = useMemo(() => computeStableKey(theme), [theme]);
   const initOptsKey = useMemo(() => computeStableKey(initOpts), [initOpts]);
   // By value, not shallow: `replaceMerge` / `transition` nest, so an inline
