@@ -50,6 +50,10 @@ export function useLazyInitForElement(
   element: Element | null,
   options: boolean | IntersectionObserverInit = false,
 ): boolean {
+  // Not worth a memo cache: it would only cache the effect's closure and deps,
+  // which React compares anyway. Compiling this and `useResizeObserver` adds
+  // about 0.4 kB gzip to the main entry.
+  "use no memo";
   // Public type forbids null, but JS callers can still pass it: treat it like
   // false (lazy disabled), matching the `= false` default. The `!== null` check
   // on isObject below keeps the option reads from dereferencing null.

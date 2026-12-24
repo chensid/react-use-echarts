@@ -14,6 +14,8 @@ export function useResizeObserver(
   autoResize: boolean | AutoResizeOptions,
   onError?: (error: unknown) => void,
 ): void {
+  // Not worth a memo cache, as in `useLazyInitForElement`.
+  "use no memo";
   const enabled = autoResize !== false && autoResize != null;
   const settings = typeof autoResize === "object" && autoResize !== null ? autoResize : undefined;
   const throttle = settings?.throttle;
