@@ -58,10 +58,10 @@ The React Compiler runs through Babel (`@rolldown/plugin-babel` with `reactCompi
 
 - **Integration:** top-level `react({ compiler: true })` covers dev/build/tests. Each `pack[]` entry with React code needs its own `react({ compiler: true, exclude: [/\/node_modules\//, /\.d\.[cm]?ts$/] })`. Without the `.d.ts` exclude the pack still succeeds and publint/attw still pass, but `dist/index.d.ts` is emitted as an empty `export {}`, so diff the declarations whenever this changes. Rolldown/tsdown have no built-in `reactCompiler` option.
 - **Result:** 0.156.0 and 0.158.0 emit byte-identical `dist`. The native compiler caches `useLazyInit`, `useResizeObserver`, `useEcharts` and `EChart` (Babel: `useLazyInit` and `EChart`), passes all tests, and leaves `.d.ts` unchanged; `dist/index.js` gzips to 5.65 kB (Babel, built without its HMR cache reset: 5.58 kB). With `compiler: { logDiagnostics: true }` it reports only the three `react-hooks/exhaustive-deps` suppressions, in `useLazyInitForElement` and `useChartCore`, which both compilers skip. (That measurement is of v3. Since v4, `EChart` opts out with `"use no memo"`: caching its props costs about 1.1 kB gzip and saves nothing `useEcharts` does not already dedup.)
-- **Revisit when all of these hold** (none did on the measurement date):
-  - The peer range is settled (vitejs/vite-plugin-react#1437). It was reopened on 2026-11-02: the range is capped at `>=0.152.0 <0.157.0`, so it falls behind with each Oxc release, and pnpm reports 0.158.0 as an unmet peer.
-  - plugin-react accepts an `oxc-transform-react` that has the fixes for oxc-project/oxc#26519 (outlined-closure `ReferenceError`) and #26161 (BigInt literals). Both shipped in 0.157.0, one release past the range; 0.156.0, the newest version it accepts, predates them.
-  - plugin-react/Oxc drop the experimental label, which the 6.3.0 README still carries.
+- **Revisit when all of these hold** (upstream status checked on 2026-12-24 with `@vitejs/plugin-react` 6.4.0: only the second does):
+  - The peer range is settled (vitejs/vite-plugin-react#1437). It was reopened on 2026-11-02 and is still open. 6.4.0 raised the cap from `<0.157.0` to `<0.165.0`, which covers 0.164.0, the latest release on the check date, but a fixed cap falls behind again with later Oxc releases.
+  - plugin-react accepts an `oxc-transform-react` that has the fixes for oxc-project/oxc#26519 (outlined-closure `ReferenceError`) and #26161 (BigInt literals). Both shipped in 0.157.0, which the 6.4.0 range accepts.
+  - plugin-react/Oxc drop the experimental label, which the 6.4.0 README still carries.
 
 On adoption, re-verify memo caches, tests, and package output before removing the Babel dependencies.
 
