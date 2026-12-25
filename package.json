@@ -1,6 +1,6 @@
 {
   "name": "react-use-echarts",
-  "version": "4.0.5",
+  "version": "4.0.6",
   "private": false,
   "description": "React hooks & component for Apache ECharts — TypeScript, declarative updates, live themes, auto-resize, lazy init, SSR",
   "keywords": [
